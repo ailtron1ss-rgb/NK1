@@ -2703,7 +2703,7 @@ export class OrganismCore {
         return validateRuntimeCheckpointEnvelopeValue(value);
     }
     runtimeCheckpointDiagnostics() {
-        const system = this.persisted.system as Record<string, unknown>;
+        const system = this.persisted.system as unknown as Record<string, unknown>;
         if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) {
             return { restoreStatus: 'legacy-no-envelope' as const, generation: null, reason: null };
         }
