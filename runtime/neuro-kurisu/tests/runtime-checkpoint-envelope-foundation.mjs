@@ -40,7 +40,7 @@ runtimeProbe.core = { snapshot: () => ({ system: { runtimeCheckpointEnvelope: nu
 assert.deepEqual(runtimeProbe.runtimeCheckpointDiagnostics(), {
   restoreStatus: 'invalid',
   generation: null,
-  reason: 'envelope-keys-invalid',
+  reason: 'envelope-shape-invalid',
 });
 
 runtimeProbe.core = { snapshot: () => ({ system: { runtimeCheckpointEnvelope: createRuntimeCheckpointEnvelope(input) } }) };

@@ -9,7 +9,7 @@ This change imports the bounded, versioned checkpoint-envelope codec from PR #11
 - Source path: `runtime/neuro-kurisu/src/organism/system/RuntimeCheckpointEnvelope.ts`.
 - Source blob: `8aba54f1bcacef909afba0d4ecb7bb85e4672be8`.
 - Source size: 18,201 characters; 264 lines as returned by the source fetch.
-- Donor module is imported by current `OrganismRuntime.ts` and used by a read-only `runtimeCheckpointDiagnostics()` contract. This makes the validator reachable without changing persistence semantics.
+- Donor module is imported by current `OrganismCore.ts`, the canonical persistence boundary, and exposed through a read-only `runtimeCheckpointDiagnostics()` contract delegated by `OrganismRuntime`. This keeps the runtime dependency budget unchanged and does not change persistence semantics.
 
 ## Safety decisions
 - Keep canonical `OperationalJournal.ts` and its cursor implementation untouched.

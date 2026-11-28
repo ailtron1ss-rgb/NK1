@@ -19,7 +19,7 @@ import { EmbodimentRuntime, type VoiceInputResult } from '../body/EmbodimentRunt
 import { Mem0PlatformAdapter, type Mem0Candidate } from '../integration/mem0/Mem0PlatformAdapter.ts';
 import { buildCognitiveProposalPrompt, parseCognitiveProposal } from '../language/LanguageOrgan.ts';
 import { OperationalJournal } from '../persistence/OperationalJournal.ts';
-import { validateRuntimeCheckpointEnvelope } from '../system/RuntimeCheckpointEnvelope.ts';
+
 import type { JsonStateStore } from '../persistence/FileStateStore.ts';
 import { choosePhonePolicyDelay, type PhonePolicyConfig } from '../system/PhoneRuntimePolicy.ts';
 import { RuntimeClockScheduler, type RuntimeClockDecision } from '../system/RuntimeClockScheduler.ts';
@@ -3514,25 +3514,9 @@ export class OrganismRuntime {
       await this.core.flush();
     });
   }
-  /** Read-only validation of the canonical checkpoint envelope, when present. */
+  /** Read-only checkpoint diagnostics are owned by the canonical Core persistence boundary. */
   runtimeCheckpointDiagnostics() {
-    const persisted = this.core.snapshot() as PersistedOrganism;
-    const system = (persisted?.system ?? {}) as Record<string, unknown>;
-    if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) {
-      return { restoreStatus: 'legacy-no-envelope' as const, generation: null, reason: null };
-    }
-    const validation = validateRuntimeCheckpointEnvelope(system.runtimeCheckpointEnvelope);
-    if (!validation.ok) {
-      return { restoreStatus: 'invalid' as const, generation: null, reason: validation.reason };
-    }
-    return {
-      restoreStatus: 'validated' as const,
-      generation: validation.envelope.generation,
-      checkpointId: validation.envelope.checkpointId,
-      manifestHash: validation.envelope.version === 2 ? validation.envelope.manifestHash : null,
-      ownerCount: Object.keys(validation.envelope.ownerHashes).length,
-      reason: null,
-    };
+    return this.core.runtimeCheckpointDiagnostics();
   }
 
   async sleepConsolidate(): Promise<ConsolidationResult> { return this.enqueue(() => this.consolidateInternal(true)); }
