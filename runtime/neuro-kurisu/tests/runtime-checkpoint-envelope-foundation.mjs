@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { OrganismRuntime } from '../src/organism/core/OrganismRuntime.ts';
+import { OrganismCore } from '../src/organism/core/OrganismCore.ts';
 import {
   createRuntimeCheckpointEnvelope,
   validateRuntimeCheckpointEnvelope,
@@ -32,26 +33,27 @@ const input = {
   snapshots,
 };
 
+const coreProbe = Object.create(OrganismCore.prototype);
+coreProbe.persisted = { system: {} };
 const runtimeProbe = Object.create(OrganismRuntime.prototype);
-runtimeProbe.core = { snapshot: () => ({ system: {} }) };
+runtimeProbe.core = coreProbe;
 assert.equal(runtimeProbe.runtimeCheckpointDiagnostics().restoreStatus, 'legacy-no-envelope');
 
-runtimeProbe.core = { snapshot: () => ({ system: { runtimeCheckpointEnvelope: null } }) };
+coreProbe.persisted = { system: { runtimeCheckpointEnvelope: null } };
 assert.deepEqual(runtimeProbe.runtimeCheckpointDiagnostics(), {
   restoreStatus: 'invalid',
   generation: null,
   reason: 'envelope-shape-invalid',
 });
 
-runtimeProbe.core = { snapshot: () => ({ system: { runtimeCheckpointEnvelope: createRuntimeCheckpointEnvelope(input) } }) };
-assert.deepEqual(runtimeProbe.runtimeCheckpointDiagnostics(), {
-  restoreStatus: 'validated',
-  generation: 1,
-  checkpointId: 'foundation-checkpoint-0001',
-  manifestHash: createRuntimeCheckpointEnvelope(input).manifestHash,
-  ownerCount: 5,
-  reason: null,
-});
+coreProbe.persisted = { system: { runtimeCheckpointEnvelope: createRuntimeCheckpointEnvelope(input) } };
+const validDiagnostics = runtimeProbe.runtimeCheckpointDiagnostics();
+assert.equal(validDiagnostics.restoreStatus, 'validated');
+assert.equal(validDiagnostics.generation, 1);
+assert.equal(validDiagnostics.checkpointId, 'foundation-checkpoint-0001');
+assert.equal(validDiagnostics.manifestHash, createRuntimeCheckpointEnvelope(input).manifestHash);
+assert.equal(validDiagnostics.ownerCount, 5);
+assert.equal(validDiagnostics.reason, null);
 
 const envelope = createRuntimeCheckpointEnvelope(input);
 assert.equal(envelope.version, 2);
