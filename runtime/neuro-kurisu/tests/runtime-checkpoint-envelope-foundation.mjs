@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { OrganismRuntime } from '../src/organism/core/OrganismRuntime.ts';
 import {
   createRuntimeCheckpointEnvelope,
   validateRuntimeCheckpointEnvelope,
@@ -30,6 +31,27 @@ const input = {
   createdAt: 1795898400000,
   snapshots,
 };
+
+const runtimeProbe = Object.create(OrganismRuntime.prototype);
+runtimeProbe.core = { snapshot: () => ({ system: {} }) };
+assert.equal(runtimeProbe.runtimeCheckpointDiagnostics().restoreStatus, 'legacy-no-envelope');
+
+runtimeProbe.core = { snapshot: () => ({ system: { runtimeCheckpointEnvelope: null } }) };
+assert.deepEqual(runtimeProbe.runtimeCheckpointDiagnostics(), {
+  restoreStatus: 'invalid',
+  generation: null,
+  reason: 'envelope-keys-invalid',
+});
+
+runtimeProbe.core = { snapshot: () => ({ system: { runtimeCheckpointEnvelope: createRuntimeCheckpointEnvelope(input) } }) };
+assert.deepEqual(runtimeProbe.runtimeCheckpointDiagnostics(), {
+  restoreStatus: 'validated',
+  generation: 1,
+  checkpointId: 'foundation-checkpoint-0001',
+  manifestHash: createRuntimeCheckpointEnvelope(input).manifestHash,
+  ownerCount: 5,
+  reason: null,
+});
 
 const envelope = createRuntimeCheckpointEnvelope(input);
 assert.equal(envelope.version, 2);
