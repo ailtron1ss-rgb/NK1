@@ -1,0 +1,25 @@
+name: Runtime checkpoint envelope foundation
+
+on:
+  pull_request:
+    branches: [workpass70-source]
+    paths:
+      - 'runtime/neuro-kurisu/src/organism/system/RuntimeCheckpointEnvelope.ts'
+      - 'runtime/neuro-kurisu/tests/runtime-checkpoint-envelope-foundation.mjs'
+      - '.github/workflows/runtime-checkpoint-envelope-foundation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  envelope-foundation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Validate checkpoint envelope contracts
+        working-directory: runtime/neuro-kurisu
+        run: node --experimental-strip-types tests/runtime-checkpoint-envelope-foundation.mjs
