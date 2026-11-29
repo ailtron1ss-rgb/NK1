@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import { OrganismRuntime } from '../src/organism/core/OrganismRuntime.ts';
+import { migratePersistedOrganism } from '../src/organism/persistence/StateMigrations.ts';
 
 test('forced Runtime flush writes one validated v2 envelope into the canonical Core state', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-envelope-'));
@@ -36,8 +37,97 @@ test('forced Runtime flush writes one validated v2 envelope into the canonical C
     assert.equal(envelope.worldTick, world.snapshot.tick);
     assert.equal(runtime.runtimeCheckpointDiagnostics().restoreStatus, 'validated');
     assert.equal(runtime.runtimeCheckpointDiagnostics().generation, envelope.generation);
+    const migrated = migratePersistedOrganism(persisted);
+    assert.deepEqual(migrated.system.runtimeCheckpointEnvelope, envelope,
+      'StateMigrations must preserve a validated canonical v2 envelope');
   } finally {
     await runtime.stop().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('a validated envelope is authoritative over an older OpenLoop sidecar after restart', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-restore-'));
+  const stateFile = path.join(directory, 'organism.json');
+  const sidecarFile = `${stateFile}.open-loops.json`;
+  let first;
+  let second;
+  try {
+    first = new OrganismRuntime({ stateFile, autoRun: false, enableLanguage: false, intervalMs: 5_000 });
+    await first.init();
+    await first.registerOpenLoop({
+      title: 'Envelope restore acceptance record',
+      kind: 'task',
+      owner: 'user',
+      accepted: true,
+      source: 'runtime-checkpoint-integration-test',
+      priority: 0.9,
+    });
+    await first.stop();
+    first = null;
+
+    const canonical = JSON.parse(await readFile(stateFile, 'utf8'));
+    const saved = canonical.system?.runtimeCheckpointEnvelope;
+    assert.ok(saved, 'the owner state must be saved before restart');
+    const decoded = JSON.parse(inflateRawSync(Buffer.from(saved.owners.openLoop.payloadBase64, 'base64')).toString('utf8'));
+    assert.ok(decoded.records.some(record => record.title === 'Envelope restore acceptance record'));
+
+    // The old mirror is intentionally stale. A present valid envelope must win.
+    await writeFile(sidecarFile, JSON.stringify({ version: 1, sequence: 0, records: [] }), 'utf8');
+    second = new OrganismRuntime({ stateFile, autoRun: false, enableLanguage: false, intervalMs: 5_000 });
+    await second.init();
+    const restored = await second.openLoopSnapshot();
+    assert.ok(restored.records.some(record => record.title === 'Envelope restore acceptance record'),
+      'startup must restore OpenLoop from the envelope, not the stale sidecar');
+    assert.equal(second.runtimeCheckpointDiagnostics().generation, saved.generation);
+  } finally {
+    if (first) await first.stop().catch(() => {});
+    if (second) await second.stop().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('a failed canonical Core save rolls back the candidate envelope generation', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-rollback-'));
+  const stateFile = path.join(directory, 'organism.json');
+  let persisted = null;
+  let rejectWrites = false;
+  const stateStore = {
+    async load() { return persisted === null ? null : structuredClone(persisted); },
+    async save(value) {
+      if (rejectWrites) throw new Error('injected-canonical-store-failure');
+      persisted = structuredClone(value);
+    },
+  };
+  let runtime;
+  try {
+    runtime = new OrganismRuntime({
+      stateFile,
+      worldStateFile: path.join(directory, 'world.json'),
+      stateStore,
+      autoRun: false,
+      enableLanguage: false,
+      intervalMs: 5_000,
+    });
+    await runtime.init();
+    await runtime.flush();
+    const previous = structuredClone(persisted.system.runtimeCheckpointEnvelope);
+    assert.ok(previous);
+    rejectWrites = true;
+    await assert.rejects(runtime.core.flush(), /injected-canonical-store-failure/);
+    assert.deepEqual(
+      runtime.runtimeCheckpointDiagnostics().generation,
+      previous.generation,
+      'in-memory diagnostics must report the previous committed generation after failure',
+    );
+    assert.deepEqual(
+      persisted.system.runtimeCheckpointEnvelope,
+      previous,
+      'the durable canonical store must retain the previous envelope after failed save',
+    );
+  } finally {
+    rejectWrites = false;
+    if (runtime) await runtime.stop().catch(() => {});
     await rm(directory, { recursive: true, force: true });
   }
 });
