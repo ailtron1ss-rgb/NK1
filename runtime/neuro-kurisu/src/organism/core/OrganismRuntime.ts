@@ -613,7 +613,6 @@ export class OrganismRuntime {
     }
     this.openLoopStore = new FileStateStore<OpenLoopRadarState>(`${config.stateFile}.open-loops.json`);
     this.journal = config.journal ?? new OperationalJournal(config.stateFile.replace(/\.json$/i, '.operational.jsonl'));
-    this.core.setRuntimeCheckpointSnapshotProvider(() => this.runtimeCheckpointOwnerSnapshots());
     this.continuityLedger = new ContinuityLedger(config.stateFile.replace(/\.json$/i, '.continuity.jsonl'));
     this.registerRuntimeClocks();
   }
@@ -644,7 +643,7 @@ export class OrganismRuntime {
   }
 
   private async restoreRuntimeCheckpointEnvelope(): Promise<boolean> {
-    const system = this.core.systemSnapshot() as Record<string, unknown>;
+    const system = this.core.systemSnapshot() as unknown as Record<string, unknown>;
     if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) return false;
     const validation = this.core.validateRuntimeCheckpointEnvelope(system.runtimeCheckpointEnvelope);
     if (!validation.ok) {
@@ -835,6 +834,9 @@ export class OrganismRuntime {
         this.environment.restore(world);
         if (!world) { await this.worldStore.save(this.environment.persisted()); this.lastWorldCheckpointAt = Date.now(); }
       }
+      // Register only after Core and all five Runtime owners have restored their
+      // authoritative legacy or envelope state; Core.init must not snapshot defaults.
+      this.core.setRuntimeCheckpointSnapshotProvider(() => this.runtimeCheckpointOwnerSnapshots());
       const snap = this.core.snapshot();
       await this.embodiment.init(snap.facets.embodiment?.body);
       this.embodiedRecovery.restore(snap.facets.embodiment?.embodiedRecovery);
@@ -3178,6 +3180,7 @@ export class OrganismRuntime {
   private async persistCognitiveSpineSchedule(): Promise<boolean> {
     try {
       await this.core.flush();
+      await this.cognitiveSpineStore.save(this.cognitiveSpineScheduler.snapshot());
       return true;
     } catch (error) {
       await this.journal.write('warn', 'runtime.cognitive-spine.persist-failed', {
@@ -3191,6 +3194,7 @@ export class OrganismRuntime {
   private async persistRiskAwareRecovery(): Promise<boolean> {
     try {
       await this.core.flush();
+      await this.riskAwareRecoveryStore.save(this.unifiedCycle.riskAwareRecoverySnapshot());
       return true;
     } catch (error) {
       await this.journal.write('warn', 'runtime.risk-aware-recovery.persist-failed', {
@@ -3437,7 +3441,7 @@ export class OrganismRuntime {
   private async checkpointWorld(force = false): Promise<void> {
     if (!this.shouldCheckpointWorld(force)) return;
     await this.core.flush();
-    await this.worldStore.save(this.environment.persisted()).catch(() => {});
+    await this.worldStore.save(this.environment.persisted());
     this.worldDirtyCycles = 0;
     this.lastWorldCheckpointAt = Date.now();
   }
@@ -3454,6 +3458,7 @@ export class OrganismRuntime {
     try {
       const result = mutation();
       await this.core.flush();
+      await this.openLoopStore.save(this.openLoopRadar.snapshot()).catch(() => {});
       return result;
     } catch (error) {
       this.openLoopRadar.restore(previous);
@@ -3587,6 +3592,7 @@ export class OrganismRuntime {
   async flush(): Promise<void> {
     return this.enqueue(async () => {
       await this.core.flush();
+      await this.openLoopStore.save(this.openLoopRadar.snapshot()).catch(() => {});
       const view = this.core.runtimeClosureOperationalSnapshot();
       this.runtimeClosure.durable({ at: Date.now(), tick: view.tick, stateTick: view.tick, replaySignature: view.replaySignature, continuousTick: view.continuous?.tick, continuityProcessed: view.continuous?.processed, memoryCount: view.memoryCount });
       this.core.setRuntimeClosure(this.runtimeClosure.snapshot());
