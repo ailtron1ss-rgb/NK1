@@ -79,7 +79,16 @@ test('a validated envelope is authoritative over an older OpenLoop sidecar after
     const restored = await second.openLoopSnapshot();
     assert.ok(restored.records.some(record => record.title === 'Envelope restore acceptance record'),
       'startup must restore OpenLoop from the envelope, not the stale sidecar');
-    assert.equal(second.runtimeCheckpointDiagnostics().generation, saved.generation);
+    const restartedCanonical = JSON.parse(await readFile(stateFile, 'utf8'));
+    const restartedEnvelope = restartedCanonical.system?.runtimeCheckpointEnvelope;
+    assert.ok(restartedEnvelope);
+    assert.ok(restartedEnvelope.generation >= saved.generation,
+      'the generation may advance during the first post-restore Core checkpoint');
+    assert.equal(second.runtimeCheckpointDiagnostics().generation, restartedEnvelope.generation,
+      'Runtime diagnostics must report the generation actually committed to canonical storage');
+    const restartedOwner = JSON.parse(inflateRawSync(Buffer.from(restartedEnvelope.owners.openLoop.payloadBase64, 'base64')).toString('utf8'));
+    assert.ok(restartedOwner.records.some(record => record.title === 'Envelope restore acceptance record'),
+      'the first post-restore Core checkpoint must retain the envelope-restored owner state');
   } finally {
     if (first) await first.stop().catch(() => {});
     if (second) await second.stop().catch(() => {});
