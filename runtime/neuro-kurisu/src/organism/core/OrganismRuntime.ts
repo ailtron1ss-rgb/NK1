@@ -3094,7 +3094,7 @@ export class OrganismRuntime {
         }
 
         try {
-          const persisted = await this.persistCognitiveSpineSchedule();
+          const persisted = await this.persistCognitiveSpineSchedule(false);
           durability.cognitiveSpine = persisted ? 'durable' : 'failed';
           if (!persisted) capture(new Error('cognitive-spine-durability-unconfirmed'));
         } catch (error) {
@@ -3102,7 +3102,7 @@ export class OrganismRuntime {
           capture(error);
         }
         try {
-          const persisted = await this.persistRiskAwareRecovery();
+          const persisted = await this.persistRiskAwareRecovery(false);
           durability.riskAwareRecovery = persisted ? 'durable' : 'failed';
           if (!persisted) capture(new Error('risk-aware-recovery-durability-unconfirmed'));
         } catch (error) {
@@ -3110,7 +3110,7 @@ export class OrganismRuntime {
           capture(error);
         }
         try {
-          await this.checkpointWorld(true);
+          await this.checkpointWorld(true, false);
           durability.world = 'durable';
         } catch (error) {
           durability.world = 'failed';
@@ -3192,9 +3192,11 @@ export class OrganismRuntime {
     }
   }
 
-  private async persistCognitiveSpineSchedule(): Promise<boolean> {
+  private async persistCognitiveSpineSchedule(commitCanonicalCheckpoint = true): Promise<boolean> {
     try {
-      await this.core.flush();
+      // During stop(), the shared Core envelope is already committed once. Do not
+      // repeat a failed Core save before mirroring this owner to its legacy sidecar.
+      if (commitCanonicalCheckpoint) await this.core.flush();
       await this.cognitiveSpineStore.save(this.cognitiveSpineScheduler.snapshot());
       return true;
     } catch (error) {
@@ -3206,9 +3208,9 @@ export class OrganismRuntime {
     }
   }
 
-  private async persistRiskAwareRecovery(): Promise<boolean> {
+  private async persistRiskAwareRecovery(commitCanonicalCheckpoint = true): Promise<boolean> {
     try {
-      await this.core.flush();
+      if (commitCanonicalCheckpoint) await this.core.flush();
       await this.riskAwareRecoveryStore.save(this.unifiedCycle.riskAwareRecoverySnapshot());
       return true;
     } catch (error) {
@@ -3453,9 +3455,9 @@ export class OrganismRuntime {
     return Date.now() - this.lastWorldCheckpointAt >= this.phonePolicy.worldCheckpointMinIntervalMs;
   }
 
-  private async checkpointWorld(force = false): Promise<void> {
+  private async checkpointWorld(force = false, commitCanonicalCheckpoint = true): Promise<void> {
     if (!this.shouldCheckpointWorld(force)) return;
-    await this.core.flush();
+    if (commitCanonicalCheckpoint) await this.core.flush();
     await this.worldStore.save(this.environment.persisted());
     this.worldDirtyCycles = 0;
     this.lastWorldCheckpointAt = Date.now();
