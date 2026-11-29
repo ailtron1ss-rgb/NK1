@@ -18,8 +18,7 @@ import { CounterfactualEngine } from '../world/CounterfactualEngine.ts';
 import { EmbodimentRuntime, type VoiceInputResult } from '../body/EmbodimentRuntime.ts';
 import { Mem0PlatformAdapter, type Mem0Candidate } from '../integration/mem0/Mem0PlatformAdapter.ts';
 import { buildCognitiveProposalPrompt, parseCognitiveProposal } from '../language/LanguageOrgan.ts';
-import { OperationalJournal, type OperationalJournalCursor } from '../persistence/OperationalJournal.ts';
-import type { RuntimeCheckpointOwnerSnapshots } from '../system/RuntimeCheckpointEnvelope.ts';
+import { OperationalJournal } from '../persistence/OperationalJournal.ts';
 
 import type { JsonStateStore } from '../persistence/FileStateStore.ts';
 import { choosePhonePolicyDelay, type PhonePolicyConfig } from '../system/PhoneRuntimePolicy.ts';
@@ -212,7 +211,7 @@ export interface RuntimeConfig extends OrganismConfig {
   /** Optional injected durable sidecar for autonomous risk/recovery calibration. */
   riskAwareRecoveryStore?: JsonStateStore<RiskAwareRecoveryControllerState>;
   worldStateStore?: JsonStateStore<PersistedWorld>;
-  journal?: { write(level: 'info'|'warn'|'error', event: string, data?: Record<string, unknown>): Promise<void>; cursor?: () => Promise<OperationalJournalCursor> };
+  journal?: { write(level: 'info'|'warn'|'error', event: string, data?: Record<string, unknown>): Promise<void>; cursor?: () => Promise<RuntimeCheckpointJournalCursor> };
   visionBackend?: VisionSemanticBackend;
   /** Explicit opt-in to scheduled, Core-owned P23 candidate/shadow learner runs. */
   trustedShadowLearning?: TrustedShadowLearningScheduleConfig;
@@ -277,6 +276,22 @@ interface RuntimeCognitiveHealthMonitor {
   healthSnapshot():any;
   inspectHealth(input:RuntimeCognitiveHealthInput):RuntimeCognitiveHealthInspectionResult;
   reviewHealthSignal(id:string,verdict:'confirmed'|'false-positive'|'recovered',reviewer:string,evidenceRef?:string):boolean;
+}
+
+// Structural checkpoint contracts intentionally live at the Runtime boundary.
+// This avoids adding a Runtime -> codec module edge to the high-fan-in composition root.
+interface RuntimeCheckpointJournalCursor {
+  version:1; retainedSegments:number; retainedBytes:number; activeSegmentId:string|null;
+  activeSegmentBytes:number; activeSegmentRecords:number; activeSegmentTailSha256:string|null;
+  fileSynced:boolean; directorySynced:boolean;
+}
+interface RuntimeCheckpointOwnerSnapshots {
+  world:PersistedWorld;
+  openLoop:OpenLoopRadarState;
+  cognitiveSpine:CognitiveSpineScheduleState;
+  riskAwareRecovery:RiskAwareRecoveryControllerState;
+  cognitiveHealth:unknown|null;
+  journalOffset:RuntimeCheckpointJournalCursor;
 }
 
 export interface RuntimeStepOptions {
@@ -413,7 +428,7 @@ export class OrganismRuntime {
   private readonly voiceTranscriptCharacterName: string;
   private stepsSinceConsolidation = 0;
   private readonly worldStore: JsonStateStore<PersistedWorld>;
-  private readonly journal: { write(level: 'info'|'warn'|'error', event: string, data?: Record<string, unknown>): Promise<void>; cursor?: () => Promise<OperationalJournalCursor> };
+  private readonly journal: { write(level: 'info'|'warn'|'error', event: string, data?: Record<string, unknown>): Promise<void>; cursor?: () => Promise<RuntimeCheckpointJournalCursor> };
   private readonly sensorIntervalMs: number;
   private readonly phonePolicy: PhonePolicyConfig;
   private worldDirtyCycles = 0;
@@ -618,7 +633,7 @@ export class OrganismRuntime {
   }
 
   private async runtimeCheckpointOwnerSnapshots(): Promise<RuntimeCheckpointOwnerSnapshots> {
-    let journalOffset: OperationalJournalCursor;
+    let journalOffset: RuntimeCheckpointJournalCursor;
     if (typeof this.journal.cursor === 'function') {
       journalOffset = await this.journal.cursor();
     } else {
