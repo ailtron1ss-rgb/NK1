@@ -16,6 +16,7 @@ import { defaultLettaGovernanceAdaptationState, type LettaGovernanceAdaptationSt
 import { ConscioAdaptationFabric, defaultConscioAdaptationState, type ConscioAdaptationState, type ConscioSourceState } from '../integration/conscio/ConscioAdaptationFabric.ts';
 import type { ActionKind, OrganismDecisionTrace, IntentCandidate, OrganismCycleResult, OrganismGoal, OrganismObservation, OrganismState, LearningProvenance, OrganismNeeds, EmbodimentFacet, WorkspaceFrame, ConsolidatedMemory, PredictedActionOutcome, WorldTransitionForOrganism, } from './types.ts';
 import { FileStateStore, type JsonStateStore } from '../persistence/FileStateStore.ts';
+import { validateRuntimeCheckpointEnvelope as validateRuntimeCheckpointEnvelopeValue, type RuntimeCheckpointEnvelopeValidation } from '../system/RuntimeCheckpointEnvelope.ts';
 import { FileActionExecutionLedgerArchive } from '../persistence/FileActionExecutionLedgerArchive.ts';
 import { RecoveryWatchdog, type RecoveryWatchdogState } from '../persistence/RecoveryWatchdog.ts';
 import { WorldModel, type PredictedOutcome, type InternalWorldState, type WorldModelSnapshot } from '../world/WorldModel.ts';
@@ -2698,6 +2699,27 @@ export class OrganismCore {
     setRuntimeEvidence(snapshot: import('../system/RuntimeEvidenceBus.ts').RuntimeEvidenceSnapshot): void { this.persisted.system.runtimeEvidence = snapshot; }
     setCognitiveEventFabric(snapshot: import('../system/CognitiveEventFabric.ts').CognitiveEventFabricSnapshot): void { this.persisted.system.cognitiveEventFabric = snapshot; }
     setRuntimeCognitiveEventFabric(snapshot: import('../system/CognitiveEventFabric.ts').CognitiveEventFabricSnapshot): void { this.persisted.system.runtimeCognitiveEventFabric = snapshot; }
+    validateRuntimeCheckpointEnvelope(value: unknown): RuntimeCheckpointEnvelopeValidation {
+        return validateRuntimeCheckpointEnvelopeValue(value);
+    }
+    runtimeCheckpointDiagnostics() {
+        const system = this.persisted.system as unknown as Record<string, unknown>;
+        if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) {
+            return { restoreStatus: 'legacy-no-envelope' as const, generation: null, reason: null };
+        }
+        const validation = validateRuntimeCheckpointEnvelopeValue(system.runtimeCheckpointEnvelope);
+        if (!validation.ok) {
+            return { restoreStatus: 'invalid' as const, generation: null, reason: validation.reason };
+        }
+        return {
+            restoreStatus: 'validated' as const,
+            generation: validation.envelope.generation,
+            checkpointId: validation.envelope.checkpointId,
+            manifestHash: validation.envelope.version === 2 ? validation.envelope.manifestHash : null,
+            ownerCount: Object.keys(validation.envelope.ownerHashes).length,
+            reason: null,
+        };
+    }
     setRuntimeCognitiveResourceEconomy(snapshot: import('../system/CognitiveResourceEconomy.ts').CognitiveResourceEconomyState): void { this.persisted.system.runtimeCognitiveResourceEconomy = snapshot; }
     setRuntimeUnifiedCognitiveCycle(snapshot: import('../system/UnifiedCognitiveCycle.ts').UnifiedCognitiveCycleState): void { this.persisted.system.runtimeUnifiedCognitiveCycle = snapshot; }
     cognitiveEventFabricSnapshot() { return structuredClone(this.persisted.system.cognitiveEventFabric); }
