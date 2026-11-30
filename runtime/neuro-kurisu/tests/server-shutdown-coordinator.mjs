@@ -265,5 +265,48 @@ const listen = async (server) => {
   assert.deepEqual(codes, [1]);
 }
 
+
+// In-flight requests must drain before the runtime durability boundary begins.
+{
+  const arrived = deferred();
+  const releaseRequest = deferred();
+  const order = [];
+  const codes = [];
+  let responseFinished = false;
+  const server = http.createServer(async (_request, response) => {
+    arrived.resolve();
+    await releaseRequest.promise;
+    response.end("finished");
+    responseFinished = true;
+  });
+  const port = await listen(server);
+  const response = fetch(`http://127.0.0.1:${port}/durable-write`).then((result) => result.text());
+  await arrived.promise;
+  const runner = createShutdownRunner({
+    runtime: {
+      core: { endTemporalSession: async () => { order.push("temporal-close"); } },
+      flush: async () => { order.push(responseFinished ? "flush-after-drain" : "flush-before-drain"); },
+      stop: async () => { order.push("stop"); },
+    },
+    lock: { release: async () => { order.push("lock-release"); } },
+    getRuntimeReady: () => true,
+    httpServer: server,
+    exitProcess: (code) => { codes.push(code); },
+    logger: silentLogger().logger,
+    httpGraceMs: 2000,
+  });
+
+  const shutdown = runner.shutdown("SIGTERM");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, [], "runtime durability must not start while an admitted request is still active");
+
+  releaseRequest.resolve();
+  assert.equal(await response, "finished");
+  await shutdown;
+  assert.equal(responseFinished, true);
+  assert.deepEqual(order, ["temporal-close", "flush-after-drain", "stop", "lock-release"]);
+  assert.deepEqual(codes, [0]);
+}
+
 console.log("SERVER_SHUTDOWN_COORDINATOR=PASS stop-awaited=true lock-held-through-stop=true failures-surfaced=true cleanup-continues=true listener-closed-before-durability=true http-drain-bounded=true repeat-signal-forced=true fatal-status-preserved=true");
 
