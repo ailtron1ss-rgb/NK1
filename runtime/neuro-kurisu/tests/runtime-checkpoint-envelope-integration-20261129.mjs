@@ -442,3 +442,68 @@ test('restore rejects a hash-valid envelope from a later Core generation than th
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('Runtime batches wait until an in-flight canonical checkpoint captures its owner envelope', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-batch-boundary-'));
+  const stateFile = path.join(directory, 'organism.json');
+  let markCursorEntered;
+  const cursorEntered = new Promise(resolve => { markCursorEntered = resolve; });
+  let releaseCursor;
+  const cursorBarrier = new Promise(resolve => { releaseCursor = resolve; });
+  let cursorCalls = 0;
+  const journal = {
+    async write() {},
+    async flush() {},
+    async cursor() {
+      cursorCalls += 1;
+      if (cursorCalls === 1) {
+        markCursorEntered();
+        await cursorBarrier;
+      }
+      return {
+        version: 1,
+        retainedSegments: 0,
+        retainedBytes: 0,
+        activeSegmentId: null,
+        activeSegmentBytes: 0,
+        activeSegmentRecords: 0,
+        activeSegmentTailSha256: null,
+        fileSynced: true,
+        directorySynced: true,
+      };
+    },
+  };
+  const runtime = new OrganismRuntime({
+    stateFile,
+    journal,
+    autoRun: false,
+    enableLanguage: false,
+    intervalMs: 5_000,
+  });
+  let checkpoint;
+  let batch;
+  try {
+    await runtime.init();
+    checkpoint = runtime.core.flush();
+    await cursorEntered;
+
+    let batchStarted = false;
+    batch = runtime.core.beginBatch().then(() => { batchStarted = true; });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(batchStarted, false,
+      'a new Runtime mutation batch must not enter while the canonical checkpoint is awaiting owner snapshots');
+
+    releaseCursor();
+    await checkpoint;
+    await batch;
+    assert.equal(batchStarted, true);
+    await runtime.core.endBatch();
+  } finally {
+    releaseCursor();
+    await checkpoint?.catch(() => {});
+    await batch?.catch(() => {});
+    await runtime.stop().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
