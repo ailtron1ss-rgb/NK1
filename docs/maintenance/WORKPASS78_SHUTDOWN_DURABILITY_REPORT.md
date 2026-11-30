@@ -33,7 +33,7 @@ Added `tests/server-shutdown-coordinator.mjs` covering deferred stop/lock orderi
 
 ## Validation
 
-For final PR head `e70812c...`, GitHub Actions reported **21/21 workflows successful**, with 0 failures, 0 cancellations and 0 pending runs. Main workflow:
+For implementation commit `e70812c...` (the PR head when validation ran; later commits changed only maintenance documentation), GitHub Actions reported **21/21 workflows successful**, with 0 failures, 0 cancellations and 0 pending runs. Main workflow:
 - `NK1 Unified organism runtime`, run `46365974573`: success;
 - shutdown coordinator regression step: success;
 - full validated-tree packaging step: success;
