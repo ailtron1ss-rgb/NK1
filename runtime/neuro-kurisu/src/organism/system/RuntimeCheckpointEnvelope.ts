@@ -186,6 +186,11 @@ function ownerTickAheadOfCore(name:RuntimeCheckpointOwnerName,value:unknown,core
     const tick=ownData(value,'tick');
     return safeCounter(tick)&&tick>coreTick;
   }
+  if(name==='cognitiveHealth'){
+    const health=ownData(value,'health');
+    const lastTick=isPlainRecord(health)?ownData(health,'lastTick'):undefined;
+    return safeCounter(lastTick)&&lastTick>coreTick;
+  }
   return false;
 }
 export function createRuntimeCheckpointEnvelope(input:RuntimeCheckpointEnvelopeInput):RuntimeCheckpointEnvelope {
