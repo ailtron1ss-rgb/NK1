@@ -17,6 +17,7 @@ import { createSkillPromotionApprovalPayload, createSkillRollbackApprovalPayload
 import { ProcessLock } from '../organism/persistence/ProcessLock.ts';
 import { FileStateStore } from '../organism/persistence/FileStateStore.ts';
 import { idempotencyPreflightHttpStatus } from './idempotency-response.mjs';
+import { finalizeRuntimeShutdown } from './shutdown-coordinator.mjs';
 import { hexisEvidenceHttpStatus } from './hexis-evidence-http-status.mjs';
 import { LocalLanguageBackendPolicy } from './local-language-backend-policy.mjs';
 import { RELEASE_CONTRACT } from '../organism/system/ReleaseContract.ts';
@@ -2972,13 +2973,27 @@ async function shutdown() {
     if (shuttingDown)
         return;
     shuttingDown = true;
-    if (runtimeReady)
-        await runtime.core.endTemporalSession('shutdown', true).catch(() => { });
-    await runtime.flush().catch(() => { });
-    runtime.stop();
-    await lock.release().catch(() => { });
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 3000).unref();
+    const forceExit = setTimeout(() => {
+        console.error('[Neuro-Kurisu Evolution] graceful shutdown timed out');
+        process.exit(1);
+    }, 30000);
+    forceExit.unref();
+
+    // Stop accepting new requests while runtime durability work is in progress.
+    const serverClosed = new Promise(resolve => server.close(resolve));
+    const result = await finalizeRuntimeShutdown({ runtime, lock, runtimeReady });
+    for (const failure of result.failures) {
+        console.error(
+            `[Neuro-Kurisu Evolution] shutdown stage ${failure.stage} failed:`,
+            failure.error?.stack || failure.error,
+        );
+    }
+    if (!result.ok)
+        process.exitCode = 1;
+
+    await serverClosed;
+    clearTimeout(forceExit);
+    process.exit(process.exitCode ?? 0);
 }
 process.on('SIGINT', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());
@@ -2989,6 +3004,6 @@ try {
 }
 catch (error) {
     console.error('[Neuro-Kurisu Evolution] runtime init failed:', error?.stack || error);
-    await shutdown();
     process.exitCode = 1;
+    await shutdown();
 }
