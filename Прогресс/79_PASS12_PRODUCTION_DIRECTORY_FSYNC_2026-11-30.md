@@ -38,8 +38,9 @@ Workflow `.github/workflows/nk1-runtime-checkpoint-envelope-integration.yml` у�
 
 - Изменения записаны в изолированную ветку.
 - Повторное чтение GitHub-файлов и сверка blob SHA выполнены после записи.
-- Тест добавлен, но в этой сессии не запускался.
-- Успешный CI не заявляется до появления подтверждённого workflow/status результата.
+- GitHub Actions workflow `NK1 P0 runtime checkpoint envelope integration`, run #12 (`46429527466`), завершился со статусом `completed / success`.
+- Единственная job `runtime-checkpoint-envelope` завершена успешно; включая шаги установки locked dependencies и `Run Runtime checkpoint integration acceptance`.
+- Это подтверждение выполнения набора на GitHub runner, а не локального прогона в Termux.
 - Изменения не слиты в исходную ветку и не выпущены в релиз.
 
 ## Граница источника
