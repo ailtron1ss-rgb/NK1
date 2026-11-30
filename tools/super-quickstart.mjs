@@ -65,7 +65,14 @@ async function main() {
   const runResearch = researchBridgeEnabled();
   const npmVersion = readVersion(npm, ['--version']);
   const versions = termux
-    ? assertTermuxToolchainVersions({ nodeVersion: process.version, npmVersion })
+    ? assertTermuxToolchainVersions({
+        nodeVersion: process.version,
+        npmVersion,
+        ...(runResearch ? {
+          pythonVersion: readVersion('python3', ['--version']),
+          expectedPythonVersion: readFileSync(path.join(ROOT, '.python-version'), 'utf8').trim(),
+        } : {}),
+      })
     : assertToolchainVersions({
         nodeVersion: process.version,
         npmVersion,
