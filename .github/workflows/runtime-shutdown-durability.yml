@@ -1,0 +1,33 @@
+name: Runtime shutdown durability ordering
+
+on:
+  pull_request:
+    branches: [workpass70-source]
+    paths:
+      - 'runtime/neuro-kurisu/src/server/server.mjs'
+      - 'runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs'
+      - 'runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs'
+      - 'runtime/neuro-kurisu/tests/runtime-stop-durability-20261127.mjs'
+      - '.github/workflows/runtime-shutdown-durability.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  shutdown-durability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Verify shutdown coordinator ordering
+        working-directory: runtime/neuro-kurisu
+        run: node --experimental-strip-types tests/server-shutdown-coordinator.mjs
+      - name: Verify runtime stop durability contract
+        working-directory: runtime/neuro-kurisu
+        run: node --experimental-strip-types --test tests/runtime-stop-durability-20261127.mjs
+      - name: Verify server module syntax
+        run: node --check runtime/neuro-kurisu/src/server/server.mjs
