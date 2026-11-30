@@ -74,7 +74,9 @@ export class OperationalJournal {
     }
     this.syncLevels = new Set(levels);
     this.syncEvents = new Set(events);
-    this.strictDirectoryFsync = options.strictDirectoryFsync === true;
+    this.strictDirectoryFsync = process.env.NODE_ENV === 'production'
+      || options.strictDirectoryFsync === true
+      || /^(1|true|yes|on)$/i.test(String(process.env.NEURO_STRICT_FSYNC ?? 'false'));
   }
 
   metrics(): OperationalJournalMetrics { return { ...this.stats }; }
