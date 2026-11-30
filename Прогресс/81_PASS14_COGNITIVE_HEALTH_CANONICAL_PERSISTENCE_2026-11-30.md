@@ -35,10 +35,10 @@ CognitiveHealth является одним из пяти владельцев R
 
 ## Проверка
 
-- P0 checkpoint integration run #28: `46452757856` — `completed / success`.
-- Job `runtime-checkpoint-envelope`: `success`.
-- Завершены успешно checkout, setup-node, locked dependency install и Runtime checkpoint integration acceptance.
-- На момент фиксации этого отчёта общий `NK1 Unified organism runtime` для PASS14 ещё находился в очереди; его результат будет записан отдельно после завершения.
+- P0 checkpoint integration run #28: `46452757856` — `completed / success` на первом варианте PASS14.
+- После добавления проверки `CognitiveHealth.health.lastTick <= coreTick` два тестовых fixture были скорректированы: выполняется реальный Runtime step, а health inspection получает фактический Core tick. Предыдущий отказ на искусственном tick=1 был ожидаемым отказом validator, не дефектом production-кода.
+- P0 checkpoint integration run #41: `46454402591` — `completed / success`; это финальный прогон на commit `84b9b684d12e82e1739b5577fb36123f6babfd27`.
+- Внутри этого набора успешно завершился шаг `Run Runtime checkpoint integration acceptance`, включая accepted CognitiveHealth persistence и rollback при отказе canonical Core save.
 
 ## Статус
 
