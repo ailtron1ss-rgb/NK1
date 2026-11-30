@@ -10,26 +10,26 @@
     "evidenceRef": "docs/RELEASE_LICENSE_VENDOR_EVIDENCE_2026-10-31_RU.md"
   },
   "rootProject": {
-    "status": "pending",
-    "licenseExpression": "NOASSERTION",
-    "redistributionApproved": false,
-    "reviewerType": null,
-    "reviewer": null,
-    "reviewedAt": null,
-    "evidenceRef": "docs/RELEASE_LICENSE_VENDOR_EVIDENCE_2026-10-31_RU.md#root-project",
+    "status": "approved",
+    "licenseExpression": "LicenseRef-NK1-Private-All-Rights-Reserved",
+    "redistributionApproved": true,
+    "reviewerType": "human",
+    "reviewer": "ailtron1ss-rgb (repository owner)",
+    "reviewedAt": "2026-11-30T10:19:00+03:00",
+    "evidenceRef": "docs/RELEASE_LICENSE_VENDOR_EVIDENCE_2026-10-31_RU.md#owner-authorization-2026-11-30",
     "scope": "repository-root",
-    "note": "No repository-root LICENSE was found in the current source tree. NOASSERTION records the absence of a declared root license; it is not permission to redistribute."
+    "note": "Owner-confirmed proprietary project code. Public distribution of the owner's own NK1 source is authorized; all other rights remain reserved. This is not an open-source license."
   },
   "runtimeProject": {
-    "status": "pending",
+    "status": "approved",
     "licenseExpression": "LicenseRef-NK1-Private-All-Rights-Reserved",
-    "redistributionApproved": false,
-    "reviewerType": null,
-    "reviewer": null,
-    "reviewedAt": null,
-    "evidenceRef": "runtime/neuro-kurisu/LICENSE",
+    "redistributionApproved": true,
+    "reviewerType": "human",
+    "reviewer": "ailtron1ss-rgb (repository owner)",
+    "reviewedAt": "2026-11-30T10:19:00+03:00",
+    "evidenceRef": "docs/RELEASE_LICENSE_VENDOR_EVIDENCE_2026-10-31_RU.md#owner-authorization-2026-11-30",
     "scope": "runtime/neuro-kurisu",
-    "note": "The local runtime LICENSE states private / all rights reserved. LicenseRef-NK1-Private-All-Rights-Reserved is an internal identifier for that notice, not an open-source license or redistribution grant."
+    "note": "Owner-confirmed proprietary runtime code. Public distribution of the owner's own NK1 Runtime source is authorized; all other rights remain reserved. This is not an open-source license."
   },
   "lockedNpmDependencies": {
     "status": "pending",
