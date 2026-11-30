@@ -273,3 +273,47 @@ test('production checkpoints reject a journal cursor without a file fsync receip
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('production checkpoints reject a journal cursor without a directory fsync receipt', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-journal-directory-fsync-'));
+  const stateFile = path.join(directory, 'organism.json');
+  const journal = {
+    async write() {},
+    async flush() {},
+    async cursor() {
+      return {
+        version: 1,
+        retainedSegments: 0,
+        retainedBytes: 0,
+        activeSegmentId: null,
+        activeSegmentBytes: 0,
+        activeSegmentRecords: 0,
+        activeSegmentTailSha256: null,
+        fileSynced: true,
+        directorySynced: false,
+      };
+    },
+  };
+  const runtime = new OrganismRuntime({
+    stateFile,
+    journal,
+    autoRun: false,
+    enableLanguage: false,
+    intervalMs: 5_000,
+  });
+  const previousNodeEnv = process.env.NODE_ENV;
+  try {
+    await runtime.init();
+    process.env.NODE_ENV = 'production';
+    await assert.rejects(
+      runtime.flush(),
+      /runtime-checkpoint-operational-journal-directory-not-fsynced/,
+    );
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    await runtime.stop().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
