@@ -456,7 +456,7 @@ test('Runtime batches wait until an in-flight canonical checkpoint captures its 
     async flush() {},
     async cursor() {
       cursorCalls += 1;
-      if (cursorCalls === 1) {
+      if (cursorCalls === 2) {
         markCursorEntered();
         await cursorBarrier;
       }
