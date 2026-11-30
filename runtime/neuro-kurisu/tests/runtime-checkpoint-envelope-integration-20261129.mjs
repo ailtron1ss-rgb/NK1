@@ -327,6 +327,7 @@ test('a checkpoint cannot encode owner state from a later generation than its Co
     autoRun: false,
     enableLanguage: false,
     intervalMs: 5_000,
+    cognitiveHealthSystem: new CognitiveImmuneSystem(),
   });
   let baseline;
   try {
@@ -368,6 +369,7 @@ test('a checkpoint cannot encode owner state from a later generation than its Co
     ['world', snapshots => { snapshots.world.snapshot.tick = saved.coreTick + 1; }],
     ['cognitiveSpine', snapshots => { snapshots.cognitiveSpine.lastTick = saved.coreTick + 1; }],
     ['riskAwareRecovery', snapshots => { snapshots.riskAwareRecovery.tick = saved.coreTick + 1; }],
+    ['cognitiveHealth', snapshots => { snapshots.cognitiveHealth.health.lastTick = saved.coreTick + 1; }],
   ];
   for (const [owner, skew] of futureCases) {
     const snapshots = ownerSnapshots();
