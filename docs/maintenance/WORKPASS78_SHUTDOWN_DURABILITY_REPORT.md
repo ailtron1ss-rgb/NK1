@@ -1,100 +1,62 @@
-# WORKPASS78 — исправление долговечности shutdown
+# WORKPASS78 — shutdown durability repair and project accounting
 
-Дата: 2026-11-30
-Проект: NeuroCore / NK1
-Канонический источник: `ailtron1ss-rgb/NK1`
-Базовая ветка: `workpass70-source`
-Базовый commit: `9f609c8523dc87497c3729befd85b100c71bcc2d`
-Базовый tree: `9ef11997e1da30a7dc8f77c855011516601244d1`
-Рабочая ветка: `workpass78-shutdown-durability-2026-11-30`
+Date: 2026-11-30  
+Repository: `ailtron1ss-rgb/NK1`  
+Base branch/commit: `workpass70-source` / `9f609c8523dc87497c3729befd85b100c71bcc2d`  
+Implementation PR #1244: https://github.com/ailtron1ss-rgb/NK1/pull/1244  
+Implementation commit validated by CI: `e70812c3108478a8053e88f95f0c321a9fb40aef`  
+Validated tree: `b72fe9b34882b141aacff212791824b1e4316f44`
 
-## 1. Границы и сохранность
+## Source integrity
 
-Работа сделана на отдельной ветке, созданной от точного HEAD `workpass70-source`. Исходные `main` и `workpass70-source` не изменялись. Это не merge и не замена базовой ветки.
+Work is isolated in `workpass78-shutdown-durability-2026-11-30`. `main` and `workpass70-source` were not modified; PR #1244 remains Draft and unmerged.
 
-Ранее загруженный ZIP `Neuro_Kurisu_WORKPASS70_2026-10-19.zip` не совпадает с Git-деревом базовой ветки по нескольким ключевым blob ID (README, root package.json, server.mjs, OrganismRuntime.ts, OrganismCore.ts). Поэтому он не используется как источник для создания обновлённого архива этой ветки и не может считаться полной заменой текущего Git-состояния.
+The uploaded 2026-10-19 ZIP differs from the current Git source branch in key blob IDs and was not used as a replacement. The exact PR source tree contains 10,831 blobs, 925 directories, 11,756 tree nodes and 294,059,127 source bytes. Recursive Git tree retrieval was not truncated.
 
-Полная recursive Git tree inventory для базового commit получена без усечения:
-- blob-файлы: 10 827;
-- tree-каталоги: 924;
-- всего узлов: 11 751;
-- суммарный объявленный размер blob-файлов: 294 041 250 байт.
-Это 100% инвентаризация tracked paths, Git blob IDs и размеров. Это **не** ручное чтение каждого содержимого и **не** индивидуальный SHA-256 аудит локального checkout.
+A full source snapshot was produced by GitHub Actions from merge-preview commit `3285f27063c912e5a1f362a75ea150bea633b06a`; its tree SHA equals the PR-head tree. ZIP CRC passed. The inner CI ZIP SHA-256 before delivery-document refresh was `4f2b3b48289443edfeef19f0a19b5a739688698cad23866f0b1565c919cc97be`.
 
-## 2. Дефект
+## Confirmed defect
 
-В `runtime/neuro-kurisu/src/server/server.mjs` прежний обработчик SIGINT/SIGTERM:
-1. закрывал временную temporal session;
-2. вызывал `runtime.flush()`;
-3. запускал `runtime.stop()` без `await`;
-4. освобождал process lock;
-5. завершал HTTP-сервер и процесс с кодом 0.
+In `runtime/neuro-kurisu/src/server/server.mjs`, SIGINT/SIGTERM handling awaited `runtime.flush()` but called asynchronous `runtime.stop()` without await, then released the process lock, closed the HTTP server, and exited with code 0. `OrganismRuntime.stop()` already implements the final durability boundary (queue/scheduler drain, Core and sidecar persistence, forced world checkpoint, continuity-ledger flush/close and durable/partial receipt). The server coordinator failed to wait for that Promise and could conceal a failed final save.
 
-В `OrganismRuntime.stop()` уже реализована отдельная durability boundary: drain очередей и scheduler, финальный Core flush, persistence Cognitive Spine и Risk-Aware Recovery, forced world checkpoint, flush/close Continuity Ledger, durable/partial receipt. Метод выбрасывает ошибку, если итоговая долговечность не подтверждена.
+## Change
 
-Поскольку сервер не ожидал Promise от `runtime.stop()`, финальное сохранение могло продолжаться уже после освобождения lock или быть прервано завершением процесса. Кроме того, ошибки остановки терялись и процесс мог завершиться с успешным кодом.
+Added `runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs`:
+1. close temporal session when runtime is ready;
+2. await `runtime.flush()` for separate runtime stores/sidecars;
+3. await `runtime.stop()` for final Core/world/ledger durability;
+4. release process lock only after stop settles.
 
-## 3. Исправление
+Each stage is attempted even if a prior stage fails; failures are returned for reporting. In `server.mjs`, shutdown is awaited, new HTTP connections are no longer accepted during shutdown, stage failures produce a non-zero exit code, and a 30-second deadline exits with code 1. Runtime-init failure sets its non-zero code before shutdown. The two flush stages are intentionally retained because they cover distinct persistence obligations.
 
-Добавлен `runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs`.
+Added `tests/server-shutdown-coordinator.mjs` covering deferred stop/lock ordering, stage ordering, error continuation and runtime-not-ready behavior.
 
-Координатор последовательно и с обязательным await выполняет:
-1. закрытие temporal session (только если runtimeReady);
-2. `runtime.flush()` — сохраняет отдельные runtime stores, в том числе Open Loop sidecar;
-3. `runtime.stop()` — выполняет основной durability boundary и закрывает ledger;
-4. `lock.release()` — только после завершения предыдущих асинхронных этапов.
+## Validation
 
-Каждый этап изолирован: ошибка не пропускает следующие очистные обязательства. Результат содержит список этапов, завершившихся с ошибкой.
+For final PR head `e70812c...`, GitHub Actions reported **21/21 workflows successful**, with 0 failures, 0 cancellations and 0 pending runs. Main workflow:
+- `NK1 Unified organism runtime`, run `46365974573`: success;
+- shutdown coordinator regression step: success;
+- full validated-tree packaging step: success;
+- artifact upload step: success.
 
-В `server.mjs`:
-- подключён координатор;
-- stop больше не запускается fire-and-forget;
-- сервер перестаёт принимать новые соединения во время shutdown;
-- ошибки каждого этапа журналируются и устанавливают ненулевой exit code;
-- deadline graceful shutdown составляет 30 секунд, по истечении процесс завершается с code 1;
-- при ошибке runtime init ненулевой exit code устанавливается **до** вызова shutdown, а не после него.
+The wider successful PR workflow set also includes core regression, app UI browser smoke, clean startup smoke, runtime wiring, Module Dependency Audit, P25, memory/learning, NMCN, Mem0, Action Gateway governance, Hexis and other component validations. These are automated validations, not proof of complete product readiness.
 
-Два flush-этапа намеренно сохранены: `runtime.flush()` сохраняет runtime stores/sidecars, тогда как `runtime.stop()` выполняет отдельные финальные core/world/ledger durability обязательства. Удаление первого без переноса open-loop persistence было бы потерей поведения.
+## Full-file byte inventory and manual review
 
-## 4. Проверки
+A SHA-256 pass was performed on all 10,831 files of the CI source snapshot: **10,831/10,831 (100%)**, covering 294,059,127 bytes. The inventory CSV and summary JSON are delivered in the maintenance folder. UTF-8 line counting found 10,732 text files and 4,323,157 text lines; 99 files were binary or non-UTF-8.
 
-Новый тест `tests/server-shutdown-coordinator.mjs` проверяет:
-- lock остаётся удержанным, пока отложенный `runtime.stop()` не завершится;
-- порядок: temporal close → flush → stop → lock release;
-- сбой temporal close не пропускает flush/stop/release;
-- сбой flush не пропускает stop/release;
-- сбой stop всё равно приводит к попытке release;
-- сбой release возвращается как failure;
-- при runtimeReady=false temporal close не запускается, но flush/stop/release выполняются.
+Manual code review is tracked separately:
+- COMPLETE: 3 files;
+- PARTIAL: 2 files;
+- NOT_REVIEWED: 10,826 files.
+- In the five-file shutdown focus set, 731/6,931 lines were read in exact ranges (10.55%). Across the full UTF-8 project text, confirmed manually reviewed ranges are 731/4,323,157 (0.0169%). Hashing, indexing, grep and tests are not counted as manual reading.
 
-Существующий `tests/runtime-stop-durability-20261127.mjs` покрывает внутренние durability receipts и сбои persistence obligations самого `OrganismRuntime.stop()`.
+The full SHA-256 inventory is byte validation, not manual review. Large source files remain PARTIAL and are not labelled complete.
 
-GitHub Actions workflow `.github/workflows/runtime-shutdown-durability.yml` запускает новый тест, существующий stop durability suite и syntax check сервера. Workflow также создаёт полный tracked-source ZIP именно из проверяемого PR-head commit и загружает его вместе с SHA-256 sidecar как artifact `NeuroCore-WORKPASS78-FULL` с retention 7 дней.
+## Next P0
 
-На момент создания этого документа GitHub CI ещё не запускался: workflow запускается после открытия PR в `workpass70-source`. Пока нет результата CI, статус тестов ветки — PENDING, не PASS.
+Next work is the actual persistence checkpoint integration, not cosmetic compression: map canonical state owners and commit/restore points; integrate `RuntimeCheckpointEnvelope` with atomic durable writes, journal cursor and recovery; preserve legacy v1 reads; add tamper, partial-write, crash and restart tests; prove deterministic next-step continuation. Full source manual review and target-device/browser acceptance remain open. No whole-project readiness percentage is claimed because a defensible behavioral denominator has not yet been established.
 
-## 5. Учёт просмотра и проценты
+## Change boundaries
 
-Полная структура репозитория (Git tree metadata): 10 827/10 827 blob entries = 100%.
-
-Для пяти файлов узкого shutdown-среза известна общая длина 6 931 строка:
-- `server.mjs`: 3 010 строк; вручную изучены импорты и shutdown/startup-exit диапазон, а не весь файл;
-- `OrganismRuntime.ts`: 3 586 строк; изучены init-контекст и полная реализация stop (не весь файл);
-- существующий `runtime-stop-durability-20261127.mjs`: 217 строк, прочитан полностью;
-- новый `shutdown-coordinator.mjs`: 33 строки, прочитан полностью;
-- новый `server-shutdown-coordinator.mjs`: 85 строк, прочитан полностью.
-
-Зафиксированный объём просмотренных строк в этом focus set — 731/6 931 = 10,5%. Это процент только пяти файлов текущего узкого участка, не всего проекта. Большие server/runtime файлы остаются PARTIAL.
-
-Процент полной работоспособности NeuroCore не заявляется: одна исправленная lifecycle-гонка не доказывает готовность всего организма.
-
-## 6. Состав ветки
-
-- `runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs` — новый координатор;
-- `runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs` — регрессия порядка shutdown;
-- `runtime/neuro-kurisu/src/server/server.mjs` — интеграция и исправленный exit lifecycle;
-- `.github/workflows/runtime-shutdown-durability.yml` — CI + сборка полного ZIP + SHA-256;
-- `docs/maintenance/WORKPASS78_SHUTDOWN_DURABILITY_REPORT.md` — этот отчёт;
-- `docs/maintenance/WORKPASS78_PROGRESS_LEDGER.json` — машиночитаемый прогресс.
-
-Версии приложения/схемы и зависимости не менялись. Удалений исходных файлов нет.
+No release version, schema, dependency or lockfile changes. No source files were deleted. PR #1244 remains Draft and has not been merged.
