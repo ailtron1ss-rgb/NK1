@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -31,3 +33,17 @@ jobs:
         run: node --experimental-strip-types --test tests/runtime-stop-durability-20261127.mjs
       - name: Verify server module syntax
         run: node --check runtime/neuro-kurisu/src/server/server.mjs
+      - name: Package complete tracked repository tree
+        run: |
+          mkdir -p "${RUNNER_TEMP}/neurocore-workpass78"
+          git archive --format=zip --output="${RUNNER_TEMP}/neurocore-workpass78/NeuroCore_WORKPASS78_FULL.zip" HEAD
+          cd "${RUNNER_TEMP}/neurocore-workpass78"
+          sha256sum NeuroCore_WORKPASS78_FULL.zip > NeuroCore_WORKPASS78_FULL.zip.sha256
+      - name: Upload complete project archive and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: NeuroCore-WORKPASS78-FULL
+          path: ${{ runner.temp }}/neurocore-workpass78/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
