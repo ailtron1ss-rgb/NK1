@@ -210,7 +210,7 @@ test('accepts Termux Node versions at the declared workspace engine floor', () =
     npmVersion: '10.9.2',
     pythonVersion: 'Python 3.12.0',
     expectedPythonVersion: '3.11',
-  }), /Python 3\\.11\\.x is required/);
+  }), /Python 3\.11\.x is required/);
   assert.throws(() => startupApi.assertTermuxToolchainVersions({
     nodeVersion: 'v22.11.0',
     npmVersion: '10.9.2',
