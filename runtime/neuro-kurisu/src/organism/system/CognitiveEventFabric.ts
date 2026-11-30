@@ -1,5 +1,6 @@
+import { types as nodeUtilTypes } from 'node:util';
 export { normalizeMetacognitiveEpisode } from '../cognition/MetacognitiveEpisode.ts';
-import { validateCognitiveStageReceipt, type CognitiveStageReceipt, type CognitiveStageOwnerName } from './CognitiveStageReceipt.ts';
+import { validateCognitiveStageReceipt, validateCognitiveSubsystemInvocationReceipt, COGNITIVE_SUBSYSTEM_OWNERS, type CognitiveStageReceipt, type CognitiveStageOwnerName, type CognitiveSubsystemInvocationReceipt } from './CognitiveStageReceipt.ts';
 import { sha256Stable } from '../core/StableSerialization.ts';
 
 /**
@@ -14,6 +15,10 @@ export type CognitiveStage = 'observation'|'prediction'|'appraisal'|'attention'|
 
 export interface CognitiveEventNode {
   id: string;
+  /** Monotonic local append order; independent of wall-clock movement. */
+  sequence?: number;
+  /** Lamport-style logical time advanced beyond the local clock and known parents. */
+  logicalTime?: number;
   tick: number;
   at: number;
   stage: CognitiveStage;
@@ -27,6 +32,14 @@ export interface CognitiveEventNode {
 export type OperationalCycleStageName = 'observation'|'prediction'|'appraisal'|'attention'|'memory'|'goal'|'plan'|'action'|'outcome'|'learning'|'self-update';
 export type OperationalCycleStageIds = Partial<Record<OperationalCycleStageName, string | undefined>>;
 type OperationalCyclePhaseInput = { source?:string; external?:boolean; confidence01?:number; payload?:Record<string,unknown>; receipt?:CognitiveStageReceipt };
+
+export interface RuntimeEvidenceLink {
+  id: string;
+  tick: number;
+  kind: string;
+  source: string;
+  parentIds: string[];
+}
 
 export interface OperationalCycleLineageCheck {
   tick: number | null;
@@ -49,6 +62,16 @@ export interface OperationalCycleLineageCheck {
   ownerEvidenceComplete: boolean;
   missingOwnerEvidenceStages: string[];
   invalidOwnerEvidence: string[];
+  subsystemInvocationVerification: 'not-requested'|'verified'|'incomplete';
+  subsystemInvocationComplete?: boolean;
+  missingSubsystemOwners: string[];
+  invalidSubsystemOwnerEvidence: string[];
+  skippedSubsystemOwners: string[];
+  /** Cross-journal verification is opt-in for backward-compatible direct callers. */
+  evidenceVerification: 'not-requested'|'verified'|'incomplete';
+  evidenceComplete?: boolean;
+  missingEvidenceRefs: string[];
+  invalidEvidenceRefs: string[];
 }
 
 export interface ExternalObservationProjectionRef { observationId:string; eventId:string; projectionHash:string; projectedAt:number; }
@@ -72,6 +95,10 @@ export interface CognitiveEventFabricSnapshot {
   version: 1;
   capacity: number;
   total: number;
+  /** Monotonic append-order watermark persisted independently of the bounded event buffer. */
+  sequenceWatermark?: number;
+  /** Lamport-style clock watermark persisted across restarts. */
+  logicalClock?: number;
   buffered: number;
   linkedParentEvents: number;
   danglingParentLinks: number;
@@ -139,6 +166,8 @@ export class CognitiveEventFabric {
   private readonly capacity:number;
   private events:CognitiveEventNode[]=[];
   private total=0;
+  private sequenceWatermark=0;
+  private logicalClock=0;
   private readonly receiptProjectionIndex=new Map<string,ToolReceiptProjectionIndexEntry>();
 
   constructor(capacity=512){this.capacity=Math.max(128,Math.min(4096,Math.floor(capacity)));}
@@ -147,7 +176,19 @@ export class CognitiveEventFabric {
     const recentRows=ownArray(ownData(raw,'recent'),this.capacity);
     const receiptEvents=ownArray(ownData(raw,'receiptEvents'),this.capacity);
     const rows=[...recentRows,...receiptEvents];
+    const rawTotal=ownData(raw,'total');
+    const legacyTotal=typeof rawTotal==='number'&&Number.isSafeInteger(rawTotal)&&rawTotal>=0
+      ? rawTotal : rows.length;
+    const rawSequenceWatermark=ownData(raw,'sequenceWatermark');
+    const rawLogicalClock=ownData(raw,'logicalClock');
+    let fallbackSequence=Math.max(
+      legacyTotal,
+      rows.length,
+      typeof rawSequenceWatermark==='number'&&Number.isSafeInteger(rawSequenceWatermark)&&rawSequenceWatermark>=0
+        ? rawSequenceWatermark : 0,
+    );
     const seen=new Set<string>();
+    const seenSequences=new Set<number>();
     const restored:CognitiveEventNode[]=[];
     for(const value of rows){
       if(!isRecord(value))continue;
@@ -156,7 +197,25 @@ export class CognitiveEventFabric {
       const stage=typeof rawStage==='string'?rawStage as CognitiveStage:undefined;
       // Causal ticks must be actual finite JSON numbers, never numeric-string coercions.
       if(!id||!COGNITIVE_STAGES.has(stage as CognitiveStage)||typeof tick!=='number'||!Number.isFinite(tick)||tick<0||seen.has(id))continue;
+      const rawSequence=ownData(value,'sequence');
+      let sequence:number;
+      if(rawSequence===undefined){
+        while(fallbackSequence>0&&seenSequences.has(fallbackSequence))fallbackSequence-=1;
+        if(fallbackSequence<=0)fallbackSequence=Math.max(1,seenSequences.size+1);
+        sequence=fallbackSequence;
+        fallbackSequence-=1;
+      }else{
+        if(typeof rawSequence!=='number'||!Number.isSafeInteger(rawSequence)||rawSequence<1||seenSequences.has(rawSequence))continue;
+        sequence=rawSequence;
+      }
+      const rawLogicalTime=ownData(value,'logicalTime');
+      const logicalTime=rawLogicalTime===undefined
+        ? sequence
+        : typeof rawLogicalTime==='number'&&Number.isSafeInteger(rawLogicalTime)&&rawLogicalTime>=1
+          ? rawLogicalTime : undefined;
+      if(logicalTime===undefined)continue;
       seen.add(id);
+      seenSequences.add(sequence);
       const rawAt=ownData(value,'at');
       const at=typeof rawAt==='number'&&Number.isFinite(rawAt)&&rawAt>=0?rawAt:0;
       const parentIds=ownArray(ownData(value,'parentIds'),12)
@@ -164,7 +223,7 @@ export class CognitiveEventFabric {
         .map(parent=>parent.trim().slice(0,180));
       const rawSource=ownData(value,'source'),rawExternal=ownData(value,'external'),rawConfidence=ownData(value,'confidence01');
       restored.push({
-        id,stage:stage as CognitiveStage,tick:Math.floor(tick),at,
+        id,sequence,logicalTime,stage:stage as CognitiveStage,tick:Math.floor(tick),at,
         source:typeof rawSource==='string'?rawSource.slice(0,120):'restored-unknown',
         parentIds,external:typeof rawExternal==='boolean'?rawExternal:false,
         confidence01:clamp01(typeof rawConfidence==='number'&&Number.isFinite(rawConfidence)?rawConfidence:.5),
@@ -172,6 +231,9 @@ export class CognitiveEventFabric {
       });
       if(restored.length>=this.capacity)break;
     }
+    // Persisted sequence is the canonical order. Snapshot array order is only a
+    // serialization detail and may differ after transport, compaction or merge.
+    restored.sort((a,b)=>(b.sequence??0)-(a.sequence??0));
     this.events=restored;
     this.receiptProjectionIndex.clear();
     const restoredById=new Map(this.events.map(event=>[event.id,event] as const));
@@ -221,31 +283,65 @@ export class CognitiveEventFabric {
         ...(receiptRevisions.length?{receiptRevisions:receiptRevisions.map(ref=>({revisionId:ref.observationId,eventId:ref.eventId,projectionHash:ref.projectionHash,projectedAt:ref.projectedAt}))}:{}),
       });
     }
-    const rawTotal=ownData(raw,'total');
-    this.total=Math.max(this.events.length,typeof rawTotal==='number'&&Number.isFinite(rawTotal)?Math.max(0,Math.floor(rawTotal)):this.events.length);
+    this.total=Math.max(this.events.length,legacyTotal);
+    const maxSequence=this.events.reduce((value,event)=>Math.max(value,event.sequence??0),0);
+    const maxLogicalTime=this.events.reduce((value,event)=>Math.max(value,event.logicalTime??0),0);
+    this.sequenceWatermark=Math.max(
+      this.total,maxSequence,
+      typeof rawSequenceWatermark==='number'&&Number.isSafeInteger(rawSequenceWatermark)&&rawSequenceWatermark>=0
+        ? rawSequenceWatermark : 0,
+    );
+    this.logicalClock=Math.max(
+      maxLogicalTime,
+      typeof rawLogicalClock==='number'&&Number.isSafeInteger(rawLogicalClock)&&rawLogicalClock>=0
+        ? rawLogicalClock : 0,
+    );
   }
   append(input:{id?:string;tick:number;stage:CognitiveStage;source:string;parentIds?:string[];external?:boolean;confidence01?:number;payload?:Record<string,unknown>;at?:number}):CognitiveEventNode{
     const at=Number.isFinite(input.at)?Number(input.at):Date.now();
     const suppliedId=typeof input.id==='string'?input.id.trim():'';
     if(input.id!==undefined&&(!suppliedId||suppliedId.length>180||/[\u0000-\u001f\u007f]/.test(suppliedId))) throw new Error('invalid-cognitive-event-id');
+    if(typeof input.tick!=='number'||!Number.isFinite(input.tick)||input.tick<0) throw new Error('invalid-cognitive-event-tick');
+    if(!COGNITIVE_STAGES.has(input.stage)) throw new Error('invalid-cognitive-event-stage');
+    const tick=Math.max(0,Math.floor(input.tick));
+    const source=String(input.source||'unknown').slice(0,120);
+    const parentIds=[...(input.parentIds??[])].map(String).slice(0,12);
+    const external=Boolean(input.external);
+    const confidence01=clamp01(input.confidence01??0.5);
+    const payload=cleanPayload(input.payload);
+    const contentFingerprint=sha256Stable({tick,stage:input.stage,source,parentIds,external,confidence01,payload});
     if(suppliedId){
       const prior=this.events.find(event=>event.id===suppliedId);
       if(prior){
-        if(prior.tick!==Math.max(0,Math.floor(input.tick))||prior.stage!==input.stage||prior.source!==String(input.source||'unknown').slice(0,120))
-          throw new Error('cognitive-event-id-conflict');
+        const priorFingerprint=sha256Stable({
+          tick:prior.tick,stage:prior.stage,source:prior.source,parentIds:prior.parentIds,
+          external:prior.external,confidence01:prior.confidence01,payload:prior.payload,
+        });
+        if(priorFingerprint!==contentFingerprint) throw new Error('cognitive-event-id-conflict');
+        // Wall-clock timestamp is intentionally excluded: replaying the same causal
+        // event later must preserve its original time and ordering receipt.
         return {...prior,parentIds:[...prior.parentIds],payload:{...prior.payload}};
       }
     }
+    const knownParentClock=parentIds.reduce((value,parentId)=>{
+      const parent=this.events.find(event=>event.id===parentId);
+      return Math.max(value,parent?.logicalTime??0);
+    },0);
+    const sequence=Math.max(this.sequenceWatermark,this.total)+1;
+    const logicalTime=Math.max(this.logicalClock,knownParentClock)+1;
     const event:CognitiveEventNode={
-      id:suppliedId||`cef:${at}:${Math.max(0,Math.floor(input.tick))}:${Math.random().toString(16).slice(2)}`,
-      tick:Math.max(0,Math.floor(input.tick)), at,
-      stage:input.stage, source:String(input.source||'unknown').slice(0,120),
-      parentIds:[...(input.parentIds??[])].map(String).slice(0,12),
-      external:Boolean(input.external), confidence01:clamp01(input.confidence01??0.5), payload:cleanPayload(input.payload),
+      id:suppliedId||('cef:'+at+':'+tick+':'+Math.random().toString(16).slice(2)),
+      sequence,logicalTime,
+      tick, at,
+      stage:input.stage, source,
+      parentIds,
+      external, confidence01, payload,
     };
     this.events.unshift(event);
     if(this.events.length>this.capacity)this.events=this.events.slice(0,this.capacity);
     this.total+=1;
+    this.sequenceWatermark=sequence;
+    this.logicalClock=logicalTime;
     this.pruneReceiptProjectionIndex();
     return {...event,parentIds:[...event.parentIds],payload:{...event.payload}};
   }
@@ -456,8 +552,25 @@ export class CognitiveEventFabric {
     outcome?:OperationalCyclePhaseInput;
     learning?:OperationalCyclePhaseInput;
     selfUpdate?:OperationalCyclePhaseInput;
+    subsystemReceipts?: readonly CognitiveSubsystemInvocationReceipt[];
     at?:number;
   }){
+    let normalizedSubsystemReceipts:CognitiveSubsystemInvocationReceipt[]|undefined;
+    if(input.subsystemReceipts!==undefined){
+      if(!Array.isArray(input.subsystemReceipts)||nodeUtilTypes.isProxy(input.subsystemReceipts))throw new Error('invalid-subsystem-invocation-receipts:not-plain-array');
+      const cycleId='nk1-cycle:'+input.tick;
+      const found=new Map<string,CognitiveSubsystemInvocationReceipt>();
+      for(const raw of input.subsystemReceipts){
+        const validation=validateCognitiveSubsystemInvocationReceipt(raw,{tick:input.tick,cycleId});
+        if(!validation.ok)throw new Error('invalid-subsystem-invocation-receipt:'+validation.issues.join(','));
+        if(found.has(validation.receipt.system))throw new Error('invalid-subsystem-invocation-receipts:duplicate-owner');
+        found.set(validation.receipt.system,validation.receipt);
+      }
+      const missing=COGNITIVE_SUBSYSTEM_OWNERS.filter(owner=>!found.has(owner));
+      if(missing.length)throw new Error('invalid-subsystem-invocation-receipts:missing:'+missing.join(','));
+      if(!input.selfUpdate)throw new Error('invalid-subsystem-invocation-receipts:self-update-phase-required');
+      normalizedSubsystemReceipts=COGNITIVE_SUBSYSTEM_OWNERS.map(owner=>found.get(owner)!);
+    }
     const ids:Partial<Record<'observation'|'prediction'|'appraisal'|'attention'|'memory'|'goal'|'plan'|'action'|'outcome'|'learning'|'selfUpdate',string>>={};
     const parents=(...eventIds:(string|undefined)[])=>eventIds.filter((id):id is string=>Boolean(id));
     if(input.observation){const e=this.append({tick:input.tick,stage:'observation',source:input.observation.source??'runtime',external:input.observation.external,confidence01:input.observation.confidence01,payload:input.observation.payload,at:input.at});ids.observation=e.id;}
@@ -488,7 +601,7 @@ export class CognitiveEventFabric {
     if(input.action){const e=this.append({tick:input.tick,stage:'action',source:input.action.source??'action',parentIds:parents(ids.plan,ids.prediction,ids.observation),confidence01:input.action.confidence01,payload:input.action.payload,at:input.at});ids.action=e.id;}
     if(input.outcome){const e=this.append({tick:input.tick,stage:'outcome',source:input.outcome.source??'outcome',parentIds:parents(ids.action,ids.prediction),external:input.outcome.external,confidence01:input.outcome.confidence01,payload:input.outcome.payload,at:input.at});ids.outcome=e.id;}
     if(input.learning){const e=this.append({tick:input.tick,stage:'learning',source:input.learning.source??'learning',parentIds:parents(ids.outcome,ids.action),confidence01:input.learning.confidence01,payload:input.learning.payload,at:input.at});ids.learning=e.id;}
-    if(input.selfUpdate){const e=this.append({tick:input.tick,stage:'self-update',source:input.selfUpdate.source??'self-update',parentIds:parents(ids.learning,ids.outcome),confidence01:input.selfUpdate.confidence01,payload:input.selfUpdate.payload,at:input.at});ids.selfUpdate=e.id;}
+    if(input.selfUpdate){const payload={...(input.selfUpdate.payload??{}),...(normalizedSubsystemReceipts?{subsystemReceipts:normalizedSubsystemReceipts}:{})};const e=this.append({tick:input.tick,stage:'self-update',source:input.selfUpdate.source??'self-update',parentIds:parents(ids.learning,ids.outcome),confidence01:input.selfUpdate.confidence01,payload,at:input.at});ids.selfUpdate=e.id;}
     return ids;
   }
 
@@ -501,7 +614,7 @@ export class CognitiveEventFabric {
    * user content, model chain-of-thought or free-form reflection text.
    */
   recordMetacognitiveEpisode(input:{
-    tick:number;cycleId:string;actionEventId:string;outcomeEventId:string;learningEventId:string;observationEventId?:string;predictionEventId?:string;
+    tick:number;outcomeTick?:number;cycleId:string;actionEventId:string;outcomeEventId:string;learningEventId:string;observationEventId?:string;predictionEventId?:string;
     predictedOutcomeHash:string;observedOutcomeHash:string;decisionRationaleHash:string;
     predictionError01:number;confidence01:number;
     reflectionKind:'none'|'calibration'|'contradiction'|'limitation'|'insight';
@@ -531,7 +644,10 @@ export class CognitiveEventFabric {
     if(prediction&&!action.parentIds.includes(prediction.id))return{resolved:false,replayed:false,reason:'action-prediction-lineage-broken'};
     if(observation&&!prediction&&!action.parentIds.includes(observation.id))return{resolved:false,replayed:false,reason:'action-observation-lineage-broken'};
     if(action.stage!=='action'||outcome.stage!=='outcome'||learning.stage!=='learning')return{resolved:false,replayed:false,reason:'causal-parent-stage-invalid'};
-    if(action.tick!==input.tick||outcome.tick!==input.tick||learning.tick!==input.tick)return{resolved:false,replayed:false,reason:'causal-parent-tick-mismatch'};
+    const outcomeTick = input.outcomeTick ?? outcome.tick;
+    if(!Number.isSafeInteger(outcomeTick)||outcomeTick<input.tick||
+       action.tick!==input.tick||outcome.tick<input.tick||learning.tick!==outcome.tick)
+      return{resolved:false,replayed:false,reason:'causal-parent-tick-mismatch'};
     if(!outcome.parentIds.includes(action.id)||!learning.parentIds.includes(outcome.id))return{resolved:false,replayed:false,reason:'causal-lineage-broken'};
     let cycleParentIds:string[]|null=null;
     if(input.cycleStageIds){
@@ -544,7 +660,7 @@ export class CognitiveEventFabric {
       cycleParentIds=ordered as string[];
     }
     const normalized={
-      tick:input.tick,cycleIdHash:sha256Stable(cycleId),actionEventId:action.id,outcomeEventId:outcome.id,learningEventId:learning.id,
+      tick:input.tick,outcomeTick,cycleIdHash:sha256Stable(cycleId),actionEventId:action.id,outcomeEventId:outcome.id,learningEventId:learning.id,
       observationEventId:observation?.id??null,predictionEventId:prediction?.id??null,
       predictedOutcomeHash:input.predictedOutcomeHash.toLowerCase(),observedOutcomeHash:input.observedOutcomeHash.toLowerCase(),
       decisionRationaleHash:input.decisionRationaleHash.toLowerCase(),predictionError01:input.predictionError01,
@@ -574,7 +690,12 @@ export class CognitiveEventFabric {
     return{resolved:true,replayed:false,eventId:event.id,projectionHash};
   }
 
-  verifyOperationalCycle(stageIds: OperationalCycleStageIds, ownerReceipts?: readonly CognitiveStageReceipt[]): OperationalCycleLineageCheck {
+  verifyOperationalCycle(
+    stageIds: OperationalCycleStageIds,
+    ownerReceipts?: readonly CognitiveStageReceipt[],
+    runtimeEvidenceEvents?: readonly RuntimeEvidenceLink[],
+    subsystemReceipts?: readonly CognitiveSubsystemInvocationReceipt[],
+  ): OperationalCycleLineageCheck {
     const required = ['observation','prediction','action','outcome','learning','self-update'] as const;
     const optional = ['appraisal','attention','memory','goal','plan'] as const;
     const byId = new Map(this.events.map(event => [event.id, event] as const));
@@ -660,6 +781,175 @@ export class CognitiveEventFabric {
       missingOwnerEvidenceStages.length === 0 &&
       invalidOwnerEvidence.length === 0 &&
       requiredOwnerStages.every(stage => expectedOwnerReceipts.has(stage));
+
+    const missingSubsystemOwners:string[]=[];
+    const invalidSubsystemOwnerEvidence:string[]=[];
+    const skippedSubsystemOwners:string[]=[];
+    let subsystemInvocationComplete:boolean|undefined;
+    let subsystemInvocationVerification:OperationalCycleLineageCheck['subsystemInvocationVerification']='not-requested';
+    if(subsystemReceipts!==undefined){
+      subsystemInvocationVerification='incomplete';
+      const expectedCycleId=cycleTick===null?'':'nk1-cycle:'+cycleTick;
+      const expected=new Map<string,CognitiveSubsystemInvocationReceipt>();
+      if(!Array.isArray(subsystemReceipts)||nodeUtilTypes.isProxy(subsystemReceipts)){
+        invalidSubsystemOwnerEvidence.push('subsystem-receipts:not-plain-array');
+      }else{
+        for(const raw of subsystemReceipts){
+          const validation=validateCognitiveSubsystemInvocationReceipt(raw,cycleTick===null?{}:{tick:cycleTick,cycleId:expectedCycleId});
+          if(!validation.ok){invalidSubsystemOwnerEvidence.push(...validation.issues);continue;}
+          const item=validation.receipt;
+          if(expected.has(item.system)){invalidSubsystemOwnerEvidence.push(item.system+':duplicate-owner-receipt');continue;}
+          expected.set(item.system,item);
+          if(item.status==='skipped')skippedSubsystemOwners.push(item.system);
+          if(item.status==='degraded'||item.status==='failed')invalidSubsystemOwnerEvidence.push(item.system+':invocation-'+item.status);
+        }
+      }
+      for(const owner of COGNITIVE_SUBSYSTEM_OWNERS)if(!expected.has(owner))missingSubsystemOwners.push(owner);
+      const selfUpdateEvent=found.get('self-update');
+      const rawPersisted=selfUpdateEvent?ownData(selfUpdateEvent.payload,'subsystemReceipts'):undefined;
+      if(!Array.isArray(rawPersisted)||nodeUtilTypes.isProxy(rawPersisted)){
+        invalidSubsystemOwnerEvidence.push('cef:self-update-subsystem-receipts-missing');
+      }else{
+        const persisted=new Map<string,CognitiveSubsystemInvocationReceipt>();
+        for(const raw of rawPersisted){
+          const validation=validateCognitiveSubsystemInvocationReceipt(raw,cycleTick===null?{}:{tick:cycleTick,cycleId:expectedCycleId});
+          if(!validation.ok){invalidSubsystemOwnerEvidence.push('cef:'+validation.issues.join(','));continue;}
+          if(persisted.has(validation.receipt.system)){invalidSubsystemOwnerEvidence.push('cef:'+validation.receipt.system+':duplicate-owner-receipt');continue;}
+          persisted.set(validation.receipt.system,validation.receipt);
+        }
+        for(const owner of COGNITIVE_SUBSYSTEM_OWNERS){
+          const supplied=expected.get(owner),stored=persisted.get(owner);
+          if(!supplied||!stored){if(!missingSubsystemOwners.includes(owner))missingSubsystemOwners.push(owner);continue;}
+          if(JSON.stringify(supplied)!==JSON.stringify(stored))invalidSubsystemOwnerEvidence.push(owner+':cef-subsystem-receipt-mismatch');
+        }
+        if(persisted.size!==COGNITIVE_SUBSYSTEM_OWNERS.length)invalidSubsystemOwnerEvidence.push('cef:subsystem-receipt-count-mismatch');
+      }
+      subsystemInvocationComplete=missingSubsystemOwners.length===0&&invalidSubsystemOwnerEvidence.length===0&&expected.size===COGNITIVE_SUBSYSTEM_OWNERS.length;
+      subsystemInvocationVerification=subsystemInvocationComplete?'verified':'incomplete';
+    }
+
+    // Verify that the CEF phase nodes point to real events emitted by the
+    // existing RuntimeEvidenceBus. This is a cross-reference check, not a
+    // second evidence store: the bus remains the owner of these event records.
+    const missingEvidenceRefs: string[] = [];
+    const invalidEvidenceRefs: string[] = [];
+    const evidenceById = new Map<string, RuntimeEvidenceLink>();
+    if (runtimeEvidenceEvents !== undefined) {
+      if (!Array.isArray(runtimeEvidenceEvents) || nodeUtilTypes.isProxy(runtimeEvidenceEvents)) {
+        invalidEvidenceRefs.push('runtime-evidence:not-plain-array');
+      } else {
+        for (const raw of runtimeEvidenceEvents) {
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw) || nodeUtilTypes.isProxy(raw)) {
+            invalidEvidenceRefs.push('runtime-evidence:event-not-plain-record');
+            continue;
+          }
+          const id = ownData(raw, 'id');
+          const tick = ownData(raw, 'tick');
+          const kind = ownData(raw, 'kind');
+          const source = ownData(raw, 'source');
+          const rawParents = ownData(raw, 'parentIds');
+          if (typeof id !== 'string' || !id.trim() || id.length > 180 ||
+              typeof tick !== 'number' || !Number.isSafeInteger(tick) || tick < 0 ||
+              typeof kind !== 'string' || !kind.trim() ||
+              typeof source !== 'string' || !source.trim() ||
+              !Array.isArray(rawParents) || nodeUtilTypes.isProxy(rawParents)) {
+            invalidEvidenceRefs.push('runtime-evidence:event-shape-invalid');
+            continue;
+          }
+          const parentIds = ownArray(rawParents, 8);
+          if (parentIds.length !== rawParents.length ||
+              parentIds.some(parent => typeof parent !== 'string' || !parent.trim() || parent.length > 180)) {
+            invalidEvidenceRefs.push('runtime-evidence:parent-shape-invalid');
+            continue;
+          }
+          if (evidenceById.has(id)) {
+            invalidEvidenceRefs.push('runtime-evidence:duplicate-id');
+            continue;
+          }
+          evidenceById.set(id, { id, tick, kind, source, parentIds: parentIds as string[] });
+        }
+      }
+    }
+
+    const evidenceStageRefs = new Map<'observation'|'prediction'|'action'|'outcome', RuntimeEvidenceLink>();
+    if (runtimeEvidenceEvents !== undefined) {
+      const expectedEvidenceKinds = {
+        observation: 'observation',
+        prediction: 'prediction',
+        action: 'action',
+        outcome: 'outcome',
+      } as const;
+      for (const stage of Object.keys(expectedEvidenceKinds) as Array<keyof typeof expectedEvidenceKinds>) {
+        const node = found.get(stage);
+        const evidenceId = node ? ownData(node.payload, 'evidenceId') : undefined;
+        if (typeof evidenceId !== 'string' || !evidenceId.trim() || evidenceId.length > 180) {
+          missingEvidenceRefs.push(stage + ':evidence-id-missing');
+          continue;
+        }
+        const linked = evidenceById.get(evidenceId);
+        if (!linked) {
+          missingEvidenceRefs.push(stage + ':' + evidenceId);
+          continue;
+        }
+        if (cycleTick === null || linked.tick !== cycleTick) {
+          invalidEvidenceRefs.push(stage + ':tick-mismatch');
+          continue;
+        }
+        if (linked.kind !== expectedEvidenceKinds[stage]) {
+          invalidEvidenceRefs.push(stage + ':kind-mismatch');
+          continue;
+        }
+        // The observation envelope is deliberately runtime-owned even when a
+        // plugin supplied the original user message. Other linked phase sources
+        // must match their CEF phase owner exactly.
+        const expectedSource = stage === 'observation' ? 'runtime' : node?.source;
+        if (typeof expectedSource !== 'string' || linked.source !== expectedSource) {
+          invalidEvidenceRefs.push(stage + ':source-mismatch');
+          continue;
+        }
+        evidenceStageRefs.set(stage, linked);
+      }
+
+      const observationRef = evidenceStageRefs.get('observation');
+      const predictionRef = evidenceStageRefs.get('prediction');
+      const actionRef = evidenceStageRefs.get('action');
+      const outcomeRef = evidenceStageRefs.get('outcome');
+      if (observationRef && predictionRef && !predictionRef.parentIds.includes(observationRef.id)) {
+        invalidEvidenceRefs.push('prediction:missing-observation-parent');
+      }
+      if (predictionRef && actionRef && !actionRef.parentIds.includes(predictionRef.id)) {
+        invalidEvidenceRefs.push('action:missing-prediction-parent');
+      }
+      if (observationRef && actionRef) {
+        const riskParents = actionRef.parentIds
+          .map(parentId => evidenceById.get(parentId))
+          .filter((parent): parent is RuntimeEvidenceLink => Boolean(
+            parent && parent.kind === 'action' &&
+            parent.source === 'risk-aware-recovery-controller' &&
+            parent.tick === cycleTick
+          ));
+        if (riskParents.length === 0) {
+          invalidEvidenceRefs.push('action:missing-risk-parent');
+        } else if (riskParents.length > 1) {
+          invalidEvidenceRefs.push('action:duplicate-risk-parent');
+        } else if (!riskParents[0].parentIds.includes(observationRef.id)) {
+          invalidEvidenceRefs.push('action:risk-parent-missing-observation');
+        }
+      }
+      if (actionRef && outcomeRef) {
+        if (!outcomeRef.parentIds.includes(actionRef.id)) {
+          invalidEvidenceRefs.push('outcome:missing-action-parent');
+        }
+        if (predictionRef && !outcomeRef.parentIds.includes(predictionRef.id)) {
+          invalidEvidenceRefs.push('outcome:missing-prediction-parent');
+        }
+      }
+    }
+    const evidenceComplete = runtimeEvidenceEvents === undefined
+      ? undefined
+      : missingEvidenceRefs.length === 0 &&
+        invalidEvidenceRefs.length === 0 &&
+        evidenceStageRefs.size === 4;
     const requiredEdges: Array<[OperationalCycleStageName, OperationalCycleStageName, string]> = [
       ['prediction','observation','prediction->observation'],
       ['action','prediction','action->prediction'],
@@ -741,9 +1031,19 @@ export class CognitiveEventFabric {
     }
     const fullStageCoverage = (11 - fullMissingStages.length) / 11;
     const fullEdgeCoverage = fullValidEdges / fullEdges.length;
-    const fullIntegrity01 = clamp01(.50 * fullStageCoverage + .50 * fullEdgeCoverage);
+    const evidenceIntegrity01 = runtimeEvidenceEvents === undefined ? 1 : evidenceComplete ? 1 : evidenceStageRefs.size / 4;
+    const subsystemIntegrity01 = subsystemReceipts === undefined ? 1 : subsystemInvocationComplete ? 1 : Math.max(0,(COGNITIVE_SUBSYSTEM_OWNERS.length-missingSubsystemOwners.length)/COGNITIVE_SUBSYSTEM_OWNERS.length);
+    const fullIntegrity01 = subsystemReceipts === undefined
+      ? runtimeEvidenceEvents === undefined
+        ? clamp01(.50 * fullStageCoverage + .50 * fullEdgeCoverage)
+        : clamp01(.45 * fullStageCoverage + .45 * fullEdgeCoverage + .10 * evidenceIntegrity01)
+      : runtimeEvidenceEvents === undefined
+        ? clamp01(.425 * fullStageCoverage + .425 * fullEdgeCoverage + .15 * subsystemIntegrity01)
+        : clamp01(.40 * fullStageCoverage + .40 * fullEdgeCoverage + .10 * evidenceIntegrity01 + .10 * subsystemIntegrity01);
     const coreComplete = missingStages.length === 0 && !coreInvalid && coreMissingEdges.length === 0;
-    const fullComplete = fullMissingStages.length === 0 && invalidStages.length === 0 && fullMissingEdges.length === 0;
+    const fullComplete = fullMissingStages.length === 0 && invalidStages.length === 0 && fullMissingEdges.length === 0 &&
+      (runtimeEvidenceEvents === undefined || evidenceComplete === true) &&
+      (subsystemReceipts === undefined || subsystemInvocationComplete === true);
 
     return {
       tick: cycleTick,
@@ -763,6 +1063,15 @@ export class CognitiveEventFabric {
       ownerEvidenceComplete,
       missingOwnerEvidenceStages,
       invalidOwnerEvidence,
+      subsystemInvocationVerification,
+      ...(subsystemInvocationComplete !== undefined ? {subsystemInvocationComplete} : {}),
+      missingSubsystemOwners,
+      invalidSubsystemOwnerEvidence,
+      skippedSubsystemOwners,
+      evidenceVerification: runtimeEvidenceEvents === undefined ? 'not-requested' : evidenceComplete ? 'verified' : 'incomplete',
+      ...(evidenceComplete !== undefined ? { evidenceComplete } : {}),
+      missingEvidenceRefs,
+      invalidEvidenceRefs,
     };
   }
 
@@ -803,6 +1112,6 @@ export class CognitiveEventFabric {
     // sanitized receipt nodes that still have live replay guards so restart restore
     // can retain exact causal links even when a receipt falls outside that window.
     const receiptEvents=this.events.filter(event=>receiptIds.has(event.id)&&!recentIds.has(event.id)).map(event=>({...event,parentIds:[...event.parentIds],payload:{...event.payload}}));
-    return{version:1,capacity:this.capacity,total:this.total,buffered:this.events.length,linkedParentEvents:linked,danglingParentLinks:dangling,lineageIntegrity01:clamp01(linked/Math.max(1,totalParentRefs)),cycleCoverage01:coreCoverage,coreCycleCoverage01:coreCoverage,fullCycleCoverage01:fullCoverage,causalDensity01:clamp01(linked/Math.max(1,this.events.length*2)),recentTicks,recent,receiptEvents,receiptProjectionIndex:[...this.receiptProjectionIndex.values()]};
+    return{version:1,capacity:this.capacity,total:this.total,sequenceWatermark:this.sequenceWatermark,logicalClock:this.logicalClock,buffered:this.events.length,linkedParentEvents:linked,danglingParentLinks:dangling,lineageIntegrity01:clamp01(linked/Math.max(1,totalParentRefs)),cycleCoverage01:coreCoverage,coreCycleCoverage01:coreCoverage,fullCycleCoverage01:fullCoverage,causalDensity01:clamp01(linked/Math.max(1,this.events.length*2)),recentTicks,recent,receiptEvents,receiptProjectionIndex:[...this.receiptProjectionIndex.values()]};
   }
 }

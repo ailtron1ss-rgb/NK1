@@ -16,6 +16,7 @@ import { defaultLettaGovernanceAdaptationState, type LettaGovernanceAdaptationSt
 import { ConscioAdaptationFabric, defaultConscioAdaptationState, type ConscioAdaptationState, type ConscioSourceState } from '../integration/conscio/ConscioAdaptationFabric.ts';
 import type { ActionKind, OrganismDecisionTrace, IntentCandidate, OrganismCycleResult, OrganismGoal, OrganismObservation, OrganismState, LearningProvenance, OrganismNeeds, EmbodimentFacet, WorkspaceFrame, ConsolidatedMemory, PredictedActionOutcome, WorldTransitionForOrganism, } from './types.ts';
 import { FileStateStore, type JsonStateStore } from '../persistence/FileStateStore.ts';
+import { createRuntimeCheckpointEnvelope, validateRuntimeCheckpointEnvelope as validateRuntimeCheckpointEnvelopeValue, type AnyRuntimeCheckpointEnvelope, type RuntimeCheckpointEnvelopeValidation, type RuntimeCheckpointOwnerSnapshots } from '../system/RuntimeCheckpointEnvelope.ts';
 import { FileActionExecutionLedgerArchive } from '../persistence/FileActionExecutionLedgerArchive.ts';
 import { RecoveryWatchdog, type RecoveryWatchdogState } from '../persistence/RecoveryWatchdog.ts';
 import { WorldModel, type PredictedOutcome, type InternalWorldState, type WorldModelSnapshot } from '../world/WorldModel.ts';
@@ -367,6 +368,7 @@ import { evaluatePortableSubjectFidelity, type PortableSubjectFidelityReport } f
 import { OrganismResourceAllocator, defaultOrganismResourceAllocation } from '../system/OrganismResourceAllocator.ts';
 import { UnifiedCognitiveSubstrate, defaultUnifiedCognitiveSubstrate } from './UnifiedCognitiveSubstrate.ts';
 import { MemoryRetentionEconomy, defaultMemoryRetentionEconomy } from '../system/MemoryRetentionEconomy.ts';
+import { type MemoryWritePolicySnapshot } from '../system/MemoryWritePolicy.ts';
 import { BehavioralInfluenceLedger, defaultBehavioralInfluenceLedger } from '../system/BehavioralInfluenceLedger.ts';
 import { CognitiveEventFabric, type CognitiveEventNode } from '../system/CognitiveEventFabric.ts';
 import { recordAndPersistMetacognitiveEpisode } from '../memory/MetacognitiveMemoryProjection.ts';
@@ -396,8 +398,16 @@ import { B304SemanticHoldoutLedger, defaultB304SemanticHoldoutState, type B304Se
 import { B305CriticalPathVerificationLedger, defaultB305CriticalPathState } from '../system/B305CriticalPathVerificationLedger.ts';
 import { clamp, goalVectorFallback } from './ExecutionPrimitives.ts';
 import type { ExternalProjectResearchResult } from '../system/ExternalProjectResearchTool.ts';
+import {
+  createFileBackedSignedObservationAdmissionAuthority,
+  type FileBackedSignedObservationAdmissionConfig,
+} from '../system/SignedObservationAdmissionAuthority.ts';
 const now = () => Date.now();
 export interface OrganismConfig {
+    /** Optional host-owned signed observation authority. Absent means G3 admission stays fail-closed. */
+    observationAdmissionAuthority?: import('../system/SignedObservationAdmissionAuthority.ts').SignedObservationAdmissionAuthority;
+    /** Explicit host configuration for the app-private durable nonce ledger. No default path or in-memory fallback exists. */
+    observationAdmissionConfig?: FileBackedSignedObservationAdmissionConfig;
     /** Host-owned verifier key lookup; private keys must remain outside NK1. */
     inventionVerifierKeyResolver?: import('../research/TheInventionLoop.ts').InventionVerifierKeyResolver;
     /** Optional host evaluator policy for preregistering each newly generated hypothesis. */
@@ -644,6 +654,8 @@ export interface OrganismSystemState {
     semanticHoldoutB304?: import('../system/B304SemanticHoldoutLedger.ts').B304SemanticHoldoutState;
     criticalPathVerificationB305?: import('../system/B305CriticalPathVerificationLedger.ts').B305CriticalPathState;
     recoveryWatchdog?: RecoveryWatchdogState;
+    /** One generation-bound snapshot of Runtime-owned durable state. */
+    runtimeCheckpointEnvelope?: AnyRuntimeCheckpointEnvelope;
     b312ExecutiveDecisionHandoff?: import('../system/B312ExecutiveDecisionHandoff.ts').B312DecisionHandoffState;
     b313LongitudinalBehavioralDivergence?: import('../system/B313LongitudinalBehavioralDivergence.ts').B313State;
     b349NeuralDevelopmentalSpine?: import('../system/B349NeuralDevelopmentalSpine.ts').B349State;
@@ -702,10 +714,19 @@ export interface OrganismSystemState {
     realityEvidenceLedger?: import('../system/RealityEvidenceLedger.ts').RealityEvidenceLedgerState;
     /** Diagnostics for a bounded same-tick duplicate cycle-close attempt. */
     cognitiveCycleDuplicateFeedback?: { tick:number; lastClosedTick:number; at:number };
+    /** Bounded receipt for feedback that arrived after a newer operational cycle began. */
+    delayedCognitiveOutcome?: {
+        decisionId: string | null;
+        decisionTick: number | null;
+        outcomeTick: number;
+        outcomeEventId: string;
+        at: number;
+    };
     unifiedCognitiveCycle?: import('../system/UnifiedCognitiveCycle.ts').UnifiedCognitiveCycleState;
     continuousCognitiveFabric?: import('../system/ContinuousCognitiveFabric.ts').ContinuousCognitiveSnapshot;
     runtimeClosure?: import('../system/RuntimeClosureLedger.ts').RuntimeClosureSnapshot;
     memoryRetentionEconomy?: import('../system/MemoryRetentionEconomy.ts').MemoryRetentionEconomyState;
+    memoryWritePolicy?: MemoryWritePolicySnapshot;
     behavioralInfluenceLedger?: import('../system/BehavioralInfluenceLedger.ts').BehavioralInfluenceLedgerState;
     emotionAppraisal?: import('../system/EmotionAppraisalEngine.ts').EmotionAppraisalState;
     worldModelEnsemble?: import('../system/WorldModelEnsembleController.ts').WorldEnsembleState;
@@ -1117,6 +1138,7 @@ function defaultPersisted(): PersistedOrganism {
             realityEvidenceLedger: undefined,
             unifiedCognitiveCycle: undefined,
             memoryRetentionEconomy: defaultMemoryRetentionEconomy(),
+            memoryWritePolicy: undefined,
             behavioralInfluenceLedger: defaultBehavioralInfluenceLedger(),
             emotionAppraisal: defaultEmotionAppraisalState(),
             worldModelEnsemble: undefined,
@@ -1276,6 +1298,8 @@ export class OrganismCore {
     /** Highest tick already evaluated by the canonical internal cycle verifier. */
     private lastClosedCognitiveCycleTick = -1;
     private persisted: PersistedOrganism = defaultPersisted();
+    /** Runtime supplies snapshots without introducing a Core -> Runtime dependency. */
+    private runtimeCheckpointSnapshotProvider: (() => Promise<RuntimeCheckpointOwnerSnapshots>) | null = null;
     private ready = false;
     /** Serializes Negative Space mutations across durable checkpoints and rollback. */
     private negativeSpaceMutationTail: Promise<void> = Promise.resolve();
@@ -1369,6 +1393,17 @@ export class OrganismCore {
             enableB2522AdaptiveWorldModelMixtureRouter: config.enableB2522AdaptiveWorldModelMixtureRouter ?? true,
             enableB2523MultiHorizonCounterfactualVerifier: config.enableB2523MultiHorizonCounterfactualVerifier ?? true,
             ...config,
+            // Keep one canonical authority owner. A caller may inject a prebuilt
+            // authority or ask Core to create the durable file-backed one, never both.
+            observationAdmissionAuthority: (() => {
+                if (config.observationAdmissionAuthority && config.observationAdmissionConfig) {
+                    throw new Error('observation-admission-authority-configuration-conflict');
+                }
+                return config.observationAdmissionAuthority ??
+                    (config.observationAdmissionConfig
+                        ? createFileBackedSignedObservationAdmissionAuthority(config.observationAdmissionConfig)
+                        : undefined);
+            })(),
         } as Required<OrganismConfig>;
         if (config.inventionVerifierKeyResolver)
             this.organismSystems.configureInventionVerifierKeyResolver(config.inventionVerifierKeyResolver);
@@ -1612,6 +1647,28 @@ export class OrganismCore {
         this.organismSystems.self.p39Life.restore((this.persisted.facets.learning as any).p39);
         this.organismSystems.self.p40ModelEcology.restore((this.persisted.facets.learning as any).p40ModelEcology);
         this.organismSystems.embodiment.perceptualEvidence.restore((this.persisted.facets.embodiment as any).perceptualEvidence);
+        // Reauthorize only after all legacy owner restores; no later restore may
+        // downgrade a capability that has just been revalidated by the host.
+        // Persisted observed labels are inert until the host re-verifies the exact
+        // signed envelope, active consent binding and previously consumed nonce digest.
+        // Local revocation markers are monotonic and are never reauthorized.
+        const observationAuthority = this.config.observationAdmissionAuthority;
+        if (observationAuthority) {
+            const restoredHostEvidence = this.embodimentSubsystem.perceptualEvidence.snapshot().evidence;
+            for (const row of restoredHostEvidence) {
+                if (row.revoked === true || row.expired === true || !row.hostReceipt || row.kind === 'observed')
+                    continue;
+                const checked = await observationAuthority.reauthorizePersisted(row.hostReceipt);
+                if (!checked.accepted)
+                    continue;
+                try {
+                    this.embodimentSubsystem.recordAdmittedObservation(checked.admission);
+                } catch {
+                    // Invalid/conflicting persisted rows remain non-observational.
+                }
+            }
+            this.persisted.facets.embodiment.perceptualEvidence = this.embodimentSubsystem.perceptualEvidence.snapshot();
+        }
         this.developmentalNeural.cognitiveSpineScheduler.restore(this.persisted.system.cognitiveSpineSchedule);
         this.developmentalNeural.resourceAllocator.restore(this.persisted.system.resourceAllocation);
         this.developmentalNeural.unifiedCognitiveSubstrate.restore(this.persisted.system.unifiedCognitiveSubstrate);
@@ -1714,6 +1771,7 @@ export class OrganismCore {
         this.developmentalNeural.b312ExecutiveDecisionHandoff.restore(this.persisted.system.b312ExecutiveDecisionHandoff ?? defaultB312DecisionHandoff());
         this.developmentalNeural.b313LongitudinalBehavioralDivergence.restore(this.persisted.system.b313LongitudinalBehavioralDivergence ?? defaultB313State());
         this.organismSystems.memory.memoryRetentionEconomy.restore(this.persisted.system.memoryRetentionEconomy);
+        this.organismSystems.memory.memoryWritePolicy.restore(this.persisted.system.memoryWritePolicy);
         this.organismSystems.governance.behavioralInfluenceLedger.restore(this.persisted.system.behavioralInfluenceLedger);
         this.cognitiveRuntime.cognitiveEventFabric.restore(this.persisted.system.cognitiveEventFabric);
         this.cognitiveRuntime.cognitiveResourceEconomy.restore(this.persisted.system.cognitiveResourceEconomy);
@@ -1981,7 +2039,7 @@ export class OrganismCore {
             b333AutonomousGoalGenesis: this.organismSystems.agency.b333AutonomousGoalGenesis,
             b334AutonomousProjectLifecycle: this.organismSystems.agency.b334AutonomousProjectLifecycle,
             b335AutonomousProjectHoldout: this.organismSystems.agency.b335AutonomousProjectHoldout,
-            memoryRetentionEconomy: this.organismSystems.memory.memoryRetentionEconomy, behavioralInfluenceLedger: this.organismSystems.governance.behavioralInfluenceLedger, emotionAppraisal: this.cognitiveRuntime.emotionAppraisal, memoryCausalEconomy: this.organismSystems.memory.memoryCausalEconomy,
+            memoryRetentionEconomy: this.organismSystems.memory.memoryRetentionEconomy, memoryWritePolicy: this.organismSystems.memory.memoryWritePolicy, behavioralInfluenceLedger: this.organismSystems.governance.behavioralInfluenceLedger, emotionAppraisal: this.cognitiveRuntime.emotionAppraisal, memoryCausalEconomy: this.organismSystems.memory.memoryCausalEconomy,
             activePerceptionExecutor: this.organismSystems.embodiment.activePerceptionExecutor, activePerceptionNeural: this.organismSystems.embodiment.activePerceptionNeural, worldCausalCalibration: this.organismSystems.world.worldCausalCalibration, selfModelValidation: this.organismSystems.governance.selfModelValidation, failureRecoveryCertification: this.organismSystems.governance.failureRecoveryCertification,
         };
     }
@@ -2063,15 +2121,23 @@ export class OrganismCore {
             b1600Development01: Number((b1600 as any)?.stats?.last?.development ?? (b1600 as any)?.stats?.last?.developmentGain01 ?? .5),
         };
     }
-    private commitPersistentContinuity(reason = 'checkpoint') {
-        const material = this.continuityMaterial(this.persisted.state.at || Date.now());
-        const result = this.developmentalNeural.persistentContinuityKernel.commit(material, reason);
+    private preparePersistentContinuityCandidate(reason = 'checkpoint') {
+        const previousKernel = this.developmentalNeural.persistentContinuityKernel.snapshot();
+        const previousB1701 = this.developmentalNeural.b1701B2200UnifiedLifeContinuity.snapshot();
+        const kernelCandidate = new PersistentContinuityKernel();
+        kernelCandidate.restore(previousKernel);
+        const result = kernelCandidate.commit(this.continuityMaterial(this.persisted.state.at || Date.now()), reason);
         if (!result.ok)
             throw new Error(`Persistent continuity commit rejected: ${result.error}`);
-        this.developmentalNeural.b1701B2200UnifiedLifeContinuity.commitCheckpoint(reason);
-        this.persisted.system.persistentContinuityKernel = this.developmentalNeural.persistentContinuityKernel.snapshot();
-        this.persisted.system.b1701B2200UnifiedLifeContinuity = this.developmentalNeural.b1701B2200UnifiedLifeContinuity.snapshot();
-        return result;
+        const b1701Candidate = new B1701B2200UnifiedLifeContinuityCore();
+        b1701Candidate.restore(previousB1701);
+        b1701Candidate.commitCheckpoint(reason);
+        return {
+            previousKernel,
+            previousB1701,
+            kernel: kernelCandidate.snapshot(),
+            b1701: b1701Candidate.snapshot(),
+        };
     }
     checkpointProfile() { return this.lastCheckpointProfile ? { ...this.lastCheckpointProfile } : null; }
     private async checkpoint(force = false): Promise<void> {
@@ -2091,6 +2157,11 @@ export class OrganismCore {
         // canonicalNeuralSubstrate is projected by PersistenceProjectionCoordinator below.
         // Do not snapshot it once here and then immediately snapshot the same state again.
         let capabilityMs = 0, temporalMs = 0, projectionDecisionMs = 0, projectionMs = 0, recoveryMs = 0, integrityMs = 0, replayMs = 0, runtimeSyncMs = 0, stampMs = 0, saveMs = 0;
+        let continuityCandidate: ReturnType<OrganismCore['preparePersistentContinuityCandidate']> | null = null;
+        let recoveryCandidate: ReturnType<FailureRecoveryCertification['snapshot']> | null = null;
+        let recoveryBefore: ReturnType<FailureRecoveryCertification['snapshot']> | null = null;
+        let watchdogBeforeCommit: ReturnType<OrganismCore['recoveryWatchdogSnapshot']> | null = null;
+        let watchdogCheckpointAt: number | null = null;
         if (Date.now() - this.persistence.capabilityRefreshedAt > 60000) {
             const t = Date.now();
             await this.governanceSubsystem.capabilities.refresh();
@@ -2112,8 +2183,6 @@ export class OrganismCore {
         });
         projectionDecisionMs = Date.now() - t;
         const fullProjection = force || projectionDecision.full || (this.persistence.dirtyCycles > 0 && this.persistence.dirtyCycles >= this.effectiveCheckpointDirtyCycles());
-        if (fullProjection)
-            this.persistence.advancedProjectionScheduler.begin(this.persisted.state.tick);
         // Runtime-owned neural states are projected once per durable checkpoint. Keeping
         // them duplicated in `persisted` after every hot mutation created detached snapshots
         // that were not durable until this checkpoint anyway.
@@ -2194,8 +2263,11 @@ export class OrganismCore {
             this.persisted.system.integrity = finalIntegrity;
             throw new Error(`Organism final integrity violation: ${finalIntegrity.violations.map(v => `${v.code}@${v.path}`).join(', ')}`);
         }
-        if (fullProjection)
-            this.commitPersistentContinuity('durable-checkpoint');
+        if (fullProjection) {
+            continuityCandidate = this.preparePersistentContinuityCandidate('durable-checkpoint');
+            this.persisted.system.persistentContinuityKernel = continuityCandidate.kernel;
+            this.persisted.system.b1701B2200UnifiedLifeContinuity = continuityCandidate.b1701;
+        }
         // Stamp once after the final durable-state mutations. The canonical hash excludes
         // `system`, so certificate metadata can be added afterwards without changing it.
         t = Date.now();
@@ -2204,14 +2276,74 @@ export class OrganismCore {
         if (fullProjection) {
             recoveryCheckpointHash = this.persisted.system.lastStateHash;
             t = Date.now();
-            this.organismSystems.governance.failureRecoveryCertification.checkpoint(this.persisted, Date.now(), recoveryCheckpointHash);
+            recoveryBefore = this.organismSystems.governance.failureRecoveryCertification.snapshot();
+            const recoveryCandidateOwner = new FailureRecoveryCertification();
+            recoveryCandidateOwner.restore(recoveryBefore);
+            recoveryCandidateOwner.checkpoint(this.persisted, Date.now(), recoveryCheckpointHash);
+            recoveryCandidate = recoveryCandidateOwner.snapshot();
             recoveryMs = Date.now() - t;
-            this.persisted.system.failureRecoveryCertification = this.organismSystems.governance.failureRecoveryCertification.snapshot();
+            this.persisted.system.failureRecoveryCertification = recoveryCandidate;
         }
         if (fullProjection) {
             this.persistence.persistenceFullCheckpointCount += 1;
+            // The watchdog timestamp is a claim about the canonical store below,
+            // not about this heartbeat or the fact that a checkpoint was attempted.
+            watchdogBeforeCommit = this.cognitiveRuntime.recoveryWatchdog.snapshot();
+            watchdogCheckpointAt = Date.now();
+            this.persisted.system.recoveryWatchdog =
+                this.cognitiveRuntime.recoveryWatchdog.checkpointCandidate(watchdogCheckpointAt);
             t = Date.now();
-            await this.store.save(this.persisted);
+            const previousRuntimeCheckpointEnvelope = this.persisted.system.runtimeCheckpointEnvelope;
+            let runtimeCheckpointEnvelopeCandidate = false;
+            try {
+                if (this.runtimeCheckpointSnapshotProvider) {
+                    let previousGeneration = 0;
+                    if (previousRuntimeCheckpointEnvelope !== undefined) {
+                        const previousValidation = validateRuntimeCheckpointEnvelopeValue(previousRuntimeCheckpointEnvelope);
+                        if (!previousValidation.ok) {
+                            throw new Error(`runtime-checkpoint-existing-envelope-invalid:${previousValidation.reason}`);
+                        }
+                        previousGeneration = previousValidation.envelope.generation;
+                    }
+                    const snapshots = await this.runtimeCheckpointSnapshotProvider();
+                    this.persisted.system.runtimeCheckpointEnvelope = createRuntimeCheckpointEnvelope({
+                        generation: previousGeneration + 1,
+                        checkpointId: randomUUID(),
+                        coreTick: this.persisted.state.tick,
+                        createdAt: Date.now(),
+                        snapshots,
+                    });
+                    runtimeCheckpointEnvelopeCandidate = true;
+                }
+                await this.store.save(this.persisted);
+            }
+            catch (error) {
+                // The envelope is a candidate until the same canonical Core save succeeds.
+                if (runtimeCheckpointEnvelopeCandidate) {
+                    if (previousRuntimeCheckpointEnvelope === undefined) {
+                        delete this.persisted.system.runtimeCheckpointEnvelope;
+                    } else {
+                        this.persisted.system.runtimeCheckpointEnvelope = previousRuntimeCheckpointEnvelope;
+                    }
+                }
+                // Candidate receipts are not live owner commits until the canonical store accepts them.
+                if (continuityCandidate) {
+                    this.persisted.system.persistentContinuityKernel = continuityCandidate.previousKernel;
+                    this.persisted.system.b1701B2200UnifiedLifeContinuity = continuityCandidate.previousB1701;
+                }
+                if (recoveryBefore) this.persisted.system.failureRecoveryCertification = recoveryBefore;
+                if (watchdogBeforeCommit) this.persisted.system.recoveryWatchdog = watchdogBeforeCommit;
+                throw error;
+            }
+            if (watchdogCheckpointAt !== null) {
+                this.cognitiveRuntime.recoveryWatchdog.commitCheckpoint(watchdogCheckpointAt);
+            }
+            if (continuityCandidate) {
+                this.developmentalNeural.persistentContinuityKernel.restore(continuityCandidate.kernel);
+                this.developmentalNeural.b1701B2200UnifiedLifeContinuity.restore(continuityCandidate.b1701);
+            }
+            if (recoveryCandidate) this.organismSystems.governance.failureRecoveryCertification.restore(recoveryCandidate);
+            this.persistence.persistenceProjectionCoordinator.commitMaterialization(projectionContext, this.persisted.state.tick);
             saveMs = Date.now() - t;
             const persistedMetrics = this.persistenceMetrics();
             this.persistence.persistenceDurabilityGovernor.recordCheckpoint({
@@ -2334,8 +2466,49 @@ export class OrganismCore {
     organismCognitiveArchitecture() {
         const architecture=this.organismSystems.cognitiveArchitecture();
         const health=this.organismSystems.health();
+        const subsystemHealth=this.cognitiveRuntime.cognitiveSubsystemRegistry.health();
+        const unavailableSystems=health.filter(item=>!item.available).map(item=>item.systemName);
+        const unavailableSubsystems=subsystemHealth
+            .filter(item=>!item.available)
+            .map(item=>({ name:item.name, failedPorts:[...item.failedPorts] }));
+        const totalProbes=subsystemHealth.reduce((sum,item)=>sum+item.probeCount,0);
+        const failedProbes=subsystemHealth.reduce((sum,item)=>sum+item.failedProbeCount,0);
         const status=this.operationalStatusSnapshot();
-        return { ...architecture, runtimeSnapshot:{ tick:Number.isFinite(status.tick)?status.tick:0, systems:health.map(item=>({ systemName:item.systemName, available:item.available, snapshotKeys:item.snapshotKeys, snapshotMs:item.snapshotMs, checkedAt:item.checkedAt })) } };
+        return { ...architecture, runtimeSnapshot:{
+            tick:Number.isFinite(status.tick)?status.tick:0,
+            systems:health.map(item=>({ systemName:item.systemName, available:item.available, snapshotKeys:item.snapshotKeys, snapshotMs:item.snapshotMs, checkedAt:item.checkedAt })),
+            cognitiveSubsystems:subsystemHealth.map(item=>({
+                name:item.name,
+                available:item.available,
+                probeCount:item.probeCount,
+                failedProbeCount:item.failedProbeCount,
+                failedPorts:item.failedPorts,
+                probeMs:item.probeMs,
+                checkedAt:item.checkedAt,
+                ownership:item.ownership,
+                probeKind:item.probeKind,
+                evidence:item.evidence,
+            })),
+            snapshotHealth:{
+                status:unavailableSystems.length===0&&unavailableSubsystems.length===0?'healthy':'degraded',
+                basis:'read-only-snapshot',
+                physicalSystems:{
+                    total:health.length,
+                    available:health.length-unavailableSystems.length,
+                    unavailable:unavailableSystems,
+                },
+                subsystemDomains:{
+                    total:subsystemHealth.length,
+                    available:subsystemHealth.length-unavailableSubsystems.length,
+                    unavailable:unavailableSubsystems,
+                },
+                probes:{
+                    total:totalProbes,
+                    failed:failedProbes,
+                    failedPorts:unavailableSubsystems.flatMap(domain=>domain.failedPorts.map(port=>({domain:domain.name,port}))),
+                },
+            },
+        } };
     }
     organismSystemExecutionOrder() { return this.organismSystems.executionOrder(); }
     organismSystemHealth() { return this.organismSystems.health(); }
@@ -2354,9 +2527,12 @@ export class OrganismCore {
     selfSubsystemSnapshot() { return this.selfSubsystem.snapshot(); }
     governanceSubsystemSnapshot() { return this.governanceSubsystem.snapshot(); }
     cognitiveSubsystemHealth() { return this.cognitiveRuntime.cognitiveSubsystemRegistry.health(); }
+    cognitiveSubsystemProbeDetails(force = false) { return this.cognitiveRuntime.cognitiveSubsystemRegistry.probeDetails(force); }
     cognitiveSubsystemFlightSnapshot() { this.cognitiveRuntime.cognitiveSubsystemRegistry.health(); return this.cognitiveRuntime.cognitiveSubsystemRegistry.flightSnapshot(); }
     cognitiveSubsystemFlightSummary() { this.cognitiveRuntime.cognitiveSubsystemRegistry.health(); return this.cognitiveRuntime.cognitiveSubsystemRegistry.flightSummary(); }
     externalProjectResearchConfig() { return this.evidenceResearchSubsystem.externalProjectResearchTool.snapshot(); }
+    /** Read-only last selected project; diagnostics must not trigger scheduling. */
+    multiProjectScheduleSnapshot() { return this.agencySubsystem.projectScheduler.snapshot(); }
     multiProjectSchedule(projects = this.agencySubsystem.selfProjects.activeProjects(), ctx?: Partial<import('../system/MultiProjectScheduler.ts').ProjectScheduleContext>) { const state = this.persisted.state; const budget = this.agencySubsystem.budget.snapshot(); return this.agencySubsystem.projectScheduler.choose(projects, { tick: state.tick, energy01: state.needs.energy, cognitiveLoad01: state.needs.cognitiveLoad, uncertainty01: state.needs.uncertainty, goalPressure01: state.needs.goalPressure, budget01: Number((budget as any).remaining01 ?? (budget as any).available01 ?? 0.5), selectedProjectId: this.agencySubsystem.selfProjects.activeProject()?.id ?? null, at: state.at, ...ctx }); }
     cognitiveSpineScheduleSnapshot() { return this.developmentalNeural.cognitiveSpineScheduler.snapshot(); }
     cognitiveExecutionPlanSnapshot() { return this.cognitiveRuntime.cognitiveExecutionPlanner.snapshot(); }
@@ -2553,9 +2729,33 @@ export class OrganismCore {
     cognitiveBudgetSpend(operation: import('../cognition/CognitiveBudgetManager.ts').CognitiveOperation, cost01?: number, informationGain01 = 0, reason = 'runtime'): ReturnType<CognitiveBudgetManager['spend']> { const result = this.agencySubsystem.budget.spend(operation, cost01, informationGain01, { tick: this.persisted.state.tick, reason }); this.persisted.facets.cognition.budget = this.agencySubsystem.budget.snapshot(); return result; }
     cognitiveBudgetCanSpend(operation: import('../cognition/CognitiveBudgetManager.ts').CognitiveOperation, cost01?: number): boolean { return this.agencySubsystem.budget.canSpend(operation, cost01); }
     cognitiveImmuneSnapshot() { return structuredClone(this.cognitiveRuntime.cognitiveImmune.snapshot()); }
+    setRuntimeCheckpointSnapshotProvider(provider: (() => Promise<RuntimeCheckpointOwnerSnapshots>) | null): void {
+        this.runtimeCheckpointSnapshotProvider = provider;
+    }
     setRuntimeEvidence(snapshot: import('../system/RuntimeEvidenceBus.ts').RuntimeEvidenceSnapshot): void { this.persisted.system.runtimeEvidence = snapshot; }
     setCognitiveEventFabric(snapshot: import('../system/CognitiveEventFabric.ts').CognitiveEventFabricSnapshot): void { this.persisted.system.cognitiveEventFabric = snapshot; }
     setRuntimeCognitiveEventFabric(snapshot: import('../system/CognitiveEventFabric.ts').CognitiveEventFabricSnapshot): void { this.persisted.system.runtimeCognitiveEventFabric = snapshot; }
+    validateRuntimeCheckpointEnvelope(value: unknown): RuntimeCheckpointEnvelopeValidation {
+        return validateRuntimeCheckpointEnvelopeValue(value);
+    }
+    runtimeCheckpointDiagnostics() {
+        const system = this.persisted.system as unknown as Record<string, unknown>;
+        if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) {
+            return { restoreStatus: 'legacy-no-envelope' as const, generation: null, reason: null };
+        }
+        const validation = validateRuntimeCheckpointEnvelopeValue(system.runtimeCheckpointEnvelope);
+        if (!validation.ok) {
+            return { restoreStatus: 'invalid' as const, generation: null, reason: validation.reason };
+        }
+        return {
+            restoreStatus: 'validated' as const,
+            generation: validation.envelope.generation,
+            checkpointId: validation.envelope.checkpointId,
+            manifestHash: validation.envelope.version === 2 ? validation.envelope.manifestHash : null,
+            ownerCount: Object.keys(validation.envelope.ownerHashes).length,
+            reason: null,
+        };
+    }
     setRuntimeCognitiveResourceEconomy(snapshot: import('../system/CognitiveResourceEconomy.ts').CognitiveResourceEconomyState): void { this.persisted.system.runtimeCognitiveResourceEconomy = snapshot; }
     setRuntimeUnifiedCognitiveCycle(snapshot: import('../system/UnifiedCognitiveCycle.ts').UnifiedCognitiveCycleState): void { this.persisted.system.runtimeUnifiedCognitiveCycle = snapshot; }
     cognitiveEventFabricSnapshot() { return structuredClone(this.persisted.system.cognitiveEventFabric); }
@@ -2631,6 +2831,7 @@ export class OrganismCore {
     memoryWorldCausalBridgeSnapshot() { return structuredClone(this.persisted.system.memoryWorldCausalBridge ?? this.organismSystems.memory.memoryWorldCausalBridge.snapshot()); }
     worldAgencyLearningCausalBridgeSnapshot() { return structuredClone(this.persisted.system.worldAgencyLearningCausalBridge ?? this.organismSystems.world.worldAgencyLearningCausalBridge.snapshot()); }
     memoryRetentionEconomySnapshot() { return structuredClone(this.persisted.system.memoryRetentionEconomy); }
+    memoryWritePolicySnapshot() { return structuredClone(this.organismSystems.memory.memoryWritePolicy.diagnostics()); }
     memoryCausalEconomySnapshot() { return structuredClone(this.organismSystems.memory.memoryCausalEconomy.snapshot()); }
     causalLifeGraphSnapshot() { return structuredClone(this.organismSystems.memory.causalLifeGraph.snapshot()); }
     causalLifeGraphSummary() { return this.organismSystems.memory.causalLifeGraph.summary(); }
@@ -3605,6 +3806,41 @@ export class OrganismCore {
             throw new Error('OrganismCore.init() must be called first');
         this.persisted.facets.embodiment.embodiedRecovery = structuredClone(result);
     }
+    /**
+     * Verify a host-signed observation, admit it through the canonical embodiment
+     * owner, and durably checkpoint the resulting evidence facet. No caller flag
+     * or copied token can reach this path without the configured host authority.
+     */
+    async admitObservationReceipt(receipt: unknown) {
+        if (!this.ready)
+            throw new Error('OrganismCore.init() must be called first');
+        const authority = this.config.observationAdmissionAuthority;
+        if (!authority)
+            return { accepted: false as const, reason: 'authority-unavailable' as const };
+        let admission;
+        try {
+            admission = await authority.admit(receipt);
+        } catch {
+            return { accepted: false as const, reason: 'authority-unavailable' as const };
+        }
+        if (!admission.accepted)
+            return admission;
+        const evidence = this.embodimentSubsystem.recordAdmittedObservation(admission.admission);
+        this.persisted.facets.embodiment.perceptualEvidence = this.embodimentSubsystem.perceptualEvidence.snapshot();
+        await this.checkpoint(true);
+        return { ...admission, evidence };
+    }
+    /** Apply a canonical observation revocation and persist its fail-closed downgrade. */
+    async revokeAdmittedObservation(observationId: string) {
+        if (!this.ready)
+            throw new Error('OrganismCore.init() must be called first');
+        const revoked = this.embodimentSubsystem.revokeAdmittedObservation(observationId);
+        if (revoked) {
+            this.persisted.facets.embodiment.perceptualEvidence = this.embodimentSubsystem.perceptualEvidence.snapshot();
+            await this.checkpoint(true);
+        }
+        return { revoked };
+    }
     async setEmbodiment(body: import('../body/EmbodiedBody.ts').OrganismBodyState, events: import('../body/EmbodiedBody.ts').OrganismBodyEvent[], meta?: {
         sensorFailures?: number;
         sensorDiagnostics?: any;
@@ -3723,7 +3959,18 @@ export class OrganismCore {
     private domainClosureMarkSet(): CognitiveDomainMarkSet {
         // Closure needs compact before/after fingerprints only. Full subsystem snapshots here
         // were never used as evidence and created a large allocation/GC spike on every cycle.
-        const fingerprint = (value: unknown) => JSON.stringify(value).slice(0, 1600);
+        // The digest preserves the previous comparison semantics (equality of the first 1600
+        // characters) while keeping each closure record small.
+        const fingerprint = (value: unknown) => {
+            const text = JSON.stringify(value).slice(0, 1600);
+            let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+            for (let i = 0; i < text.length; i++) {
+                const code = text.charCodeAt(i);
+                h1 = Math.imul(h1 ^ code, 16777619) >>> 0;
+                h2 = Math.imul(h2 ^ (code + i), 2246822507) >>> 0;
+            }
+            return `f${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}${text.length.toString(36)}`;
+        };
         const memoryEvents = this.persisted.facets.memory.eventLog ?? [];
         const memoryCount = this.memorySubsystem.events.size() + this.memorySubsystem.memories.snapshot({ clone: false }).length;
         const worldState = this.worldSubsystem.worldModel2.snapshot({ clone: false });
@@ -4220,6 +4467,8 @@ export class OrganismCore {
         return { state: structuredClone(state), goals: this.persisted.goals.slice(0, 16).map(g => ({ ...g })), memories: [], workspace, decision };
     }
     private async feedbackSpineOnly(outcome: {
+        decisionId?: string;
+        outcomeId?: string;
         success?: number;
         reward?: number;
         surprise?: number;
@@ -4229,7 +4478,11 @@ export class OrganismCore {
         observation?: OrganismObservation;
     }): Promise<void> {
         const state = this.persisted.state;
-        const trace = this.persisted.traces[0];
+        const trace = outcome.decisionId
+            ? this.persisted.traces.find(candidate => candidate.id === outcome.decisionId)
+            : this.persisted.traces[0];
+        if (outcome.decisionId && !trace)
+            throw new Error('decision-feedback-target-not-found');
         if (!trace?.selected)
             return;
         const success = clamp(outcome.success ?? (outcome.reward == null ? .5 : .5 + outcome.reward * .5));
@@ -4345,6 +4598,32 @@ export class OrganismCore {
         if (!this.ready)
             throw new Error('OrganismCore.init() must be called first');
         const state = this.persisted.state;
+
+        const subsystemInvocationDrafts: Partial<Record<
+            import('../system/CognitiveStageReceipt.ts').CognitiveSubsystemOwnerName,
+            import('../system/CognitiveStageReceipt.ts').CognitiveSubsystemInvocationReceiptDraft
+        >> = {};
+        const subsystemReceiptDigest = (value: unknown): string =>
+            createHash('sha256').update(JSON.stringify(value ?? null) ?? 'null').digest('hex');
+        const recordSubsystemInvocation = (
+            system: import('../system/CognitiveStageReceipt.ts').CognitiveSubsystemOwnerName,
+            operation: import('../system/CognitiveStageReceipt.ts').CognitiveSubsystemOperationName,
+            status: import('../system/CognitiveStageReceipt.ts').CognitiveSubsystemInvocationStatus,
+            inputSummary: unknown,
+            outputSummary: unknown,
+            outputRefs: string[],
+            durationMs: number,
+        ): void => {
+            if (subsystemInvocationDrafts[system]) throw new Error('duplicate-cognitive-subsystem-invocation:' + system);
+            subsystemInvocationDrafts[system] = {
+                operation,
+                status,
+                inputRefs: ['input-sha256:' + subsystemReceiptDigest(inputSummary)],
+                outputRefs: outputRefs.slice(0, 16).map(value => String(value).slice(0, 180)),
+                outputHash: subsystemReceiptDigest(outputSummary),
+                durationMs: Math.max(0, Math.min(300000, Math.floor(Number.isFinite(durationMs) ? durationMs : 0))),
+            };
+        };
         const willInbound = this.willIntegration.drainQueue(32);
         if (willInbound.length) {
             this.memorySubsystem.events.append(makeEvent('decision', state.tick, { source: 'will-transport-inbound', count: willInbound.length, ids: willInbound.map((e: {
@@ -4380,7 +4659,14 @@ export class OrganismCore {
             },
         });
         const { normalizedObservation, cognitiveFrame, cognitiveResourceAllocation, cognitivePressure, cognitiveSpinePlan, cognitiveExecutionPlan, perceptionRefresh } = planning;
-        this.organismSystems.governance.cognitiveDomainClosure.begin({ tick: state.tick + 1, at: state.at, domains: this.domainClosureMarkSet(), expectedDomains: this.expectedClosureDomains(observation, normalizedObservation) });
+        const governanceClosureInput = { tick: state.tick + 1, at: state.at, domains: this.domainClosureMarkSet(), expectedDomains: this.expectedClosureDomains(observation, normalizedObservation) };
+        const governanceClosureStartedAt = Date.now();
+        this.organismSystems.governance.cognitiveDomainClosure.begin(governanceClosureInput);
+        const governanceClosureSnapshot = this.organismSystems.governance.cognitiveDomainClosure.snapshot();
+        recordSubsystemInvocation('governance', 'cognitiveDomainClosure.begin', 'completed', {
+            tick: governanceClosureInput.tick, domainCount: Object.keys(governanceClosureInput.domains).length,
+            expectedDomains: governanceClosureInput.expectedDomains,
+        }, governanceClosureSnapshot, ['governance:domain-closure:' + governanceClosureInput.tick], Date.now() - governanceClosureStartedAt);
         this.developmentalNeural.cognitiveDependencies.resolve(cognitiveFrame);
         this.persistence.revisionTokens.touch('critical-kernel', state.tick, 'observe');
         if (observation.text || observation.vision || observation.audio)
@@ -4398,9 +4684,11 @@ export class OrganismCore {
         // Sensors and internal/cognitive events are observations, not a human conversation turn.
         // Only explicit inbound text resets proactive social quiet-time and relationship reciprocity.
         const hasUserConversationInput = typeof observation.text === 'string' && observation.text.trim().length > 0;
+        const initialMemoryRetrievalStartedAt = Date.now();
         const cognitionMemoryItems = observation.text && cognitiveExecutionPlan.run.memory
             ? await this.memorySubsystem.fabric.retrieveForCognition(observation.text, 8, state.needs.goalPressure, 1 - state.needs.identityCoherence, { tick: state.tick })
             : [];
+        let memoryInvocationDurationMs = observation.text && cognitiveExecutionPlan.run.memory ? Date.now() - initialMemoryRetrievalStartedAt : 0;
         const retrieved = cognitionMemoryItems.slice(0, 4);
         if (observation.text) {
             const estimatedTokens = Math.ceil(observation.text.length / 4);
@@ -4479,7 +4767,14 @@ export class OrganismCore {
         if (perceptionRefresh)
             this.persisted.facets.embodiment.p41SemanticPerception = semanticP41;
         if (perceptionRefresh) {
-            this.organismSystems.embodiment.perceptualEvidence.compile({ at: state.at, multimodal: this.embodimentSubsystem.multimodal.snapshot(), semantic: semanticP41, native: nativeP41, temporal: temporalP41 });
+            const perceptualCompileInput = { at: state.at, multimodal: this.embodimentSubsystem.multimodal.snapshot(), semantic: semanticP41, native: nativeP41, temporal: temporalP41 };
+            const perceptualCompileStartedAt = Date.now();
+            const compiledPerceptualEvidence = this.organismSystems.embodiment.perceptualEvidence.compile(perceptualCompileInput);
+            recordSubsystemInvocation('embodiment', 'PerceptualEvidenceCompiler.compile', 'completed', {
+                tick: state.tick, modalities: Object.keys(perceptualCompileInput.multimodal ?? {}),
+                semanticEntityCount: semanticP41.entities.length, nativeCueCount: nativeP41.semanticCues.length,
+            }, { scene: compiledPerceptualEvidence.scene, evidenceCount: compiledPerceptualEvidence.evidence.length, lastHash: compiledPerceptualEvidence.lastHash },
+            ['embodiment:perceptual-evidence:' + state.tick], Date.now() - perceptualCompileStartedAt);
             // Evidence is derived state; keep it hot every perception cycle, but materialize it less often
             // to avoid turning diagnostics into a phone-hostile persistence write/clone hotspot.
             if (state.tick % 8 === 0 || Boolean(observation.text) || Boolean(normalizedObservation.worldContext)) {
@@ -4645,7 +4940,15 @@ export class OrganismCore {
         if (p66Homeostasis.mode === 'recover' || p66Homeostasis.mode === 'protect')
             this.cognitiveRuntime.cognitiveField.addPressure('goal', `interoceptive-${p66Homeostasis.mode}`, p66Homeostasis.pressure01, [], .03);
         const p68Goals = this.p68GoalEcology.tick({ tick: state.tick + 1, at: Date.now(), goals: this.persisted.goals as any, lastAction: state.lastAction, lastSuccess: state.lastActionSuccess, mode: p64ModeHint(this.organismSystems.self.p63DevelopmentalOperatingSystem.snapshot().lastMode), homeostaticPressure01: p66Homeostasis.pressure01, identity01: this.persisted.facets.consciousness.identityContinuity.continuity });
-        const learningMemoryFrame = this.organismSystems.agency.autonomousLearningMemory.cycle({ tick: state.tick + 1, at: Date.now(), predictionError01: Math.max(state.predictionError, interoceptiveFrame.predictionError01), uncertainty01: interoceptiveFrame.uncertainty01, novelty01: n.novelty, goalPressure01: clamp(n.goalPressure * .5 + p68Goals.goalPressure01 * .5), outcome01: state.lastActionSuccess ?? .5, identity01: this.persisted.facets.consciousness.identityContinuity.continuity, memoryPressure01: clamp(this.persisted.memories.length / 1200) });
+        const agencyLearningMemoryInput = { tick: state.tick + 1, at: Date.now(), predictionError01: Math.max(state.predictionError, interoceptiveFrame.predictionError01), uncertainty01: interoceptiveFrame.uncertainty01, novelty01: n.novelty, goalPressure01: clamp(n.goalPressure * .5 + p68Goals.goalPressure01 * .5), outcome01: state.lastActionSuccess ?? .5, identity01: this.persisted.facets.consciousness.identityContinuity.continuity, memoryPressure01: clamp(this.persisted.memories.length / 1200) };
+        const agencyLearningMemoryStartedAt = Date.now();
+        const learningMemoryFrame = this.organismSystems.agency.autonomousLearningMemory.cycle(agencyLearningMemoryInput);
+        recordSubsystemInvocation('agency', 'AutonomousLearningMemoryGovernor.cycle', 'completed', {
+            tick: agencyLearningMemoryInput.tick, predictionError01: agencyLearningMemoryInput.predictionError01,
+            uncertainty01: agencyLearningMemoryInput.uncertainty01, novelty01: agencyLearningMemoryInput.novelty01,
+            goalPressure01: agencyLearningMemoryInput.goalPressure01,
+        }, { learningPressure01: learningMemoryFrame.learningPressure01 },
+        ['agency:learning-memory:' + agencyLearningMemoryInput.tick], Date.now() - agencyLearningMemoryStartedAt);
         const autonomousMemoryRecall = this.organismSystems.agency.autonomousLearningMemory.retrieve(learningMemoryFrame.learningPressure01);
         if (autonomousMemoryRecall)
             this.cognitiveRuntime.cognitiveField.addPressure('curiosity', `autonomous-learning-recall:${autonomousMemoryRecall.id}`, clamp(autonomousMemoryRecall.utility01 * .6 + autonomousMemoryRecall.relevance01 * .4), [], .015);
@@ -4665,7 +4968,7 @@ export class OrganismCore {
         this.persisted.system.selfDirectedLife = this.organismSystems.agency.selfDirectedLife.snapshot();
         this.persisted.system.b334AutonomousProjectLifecycle = this.organismSystems.agency.b334AutonomousProjectLifecycle.snapshot();
         const autonomousExternalIntent = Boolean(observation.text || observation.externalGoal);
-        const autonomyPlan = this.organismSystems.self.autonomousPersonhood.plan({ tick: state.tick + 1,
+        const autonomyPlanInput = { tick: state.tick + 1,
             at: Date.now(),
             externalInput: autonomousExternalIntent,
             energy01: n.energy,
@@ -4678,7 +4981,15 @@ export class OrganismCore {
             predictionError01: Math.max(state.predictionError, interoceptiveFrame.predictionError01),
             activeGoals: this.persisted.goals.filter(g => g.status === 'active').length,
             activeProject: Boolean(this.agencySubsystem.selfProjects.activeProject()),
-            recoveryPressure01: Math.max(this.p66InteroceptiveHomeostasis.summary().recoveryDebt01, interoceptiveFrame.controlPressure01) });
+            recoveryPressure01: Math.max(this.p66InteroceptiveHomeostasis.summary().recoveryDebt01, interoceptiveFrame.controlPressure01) };
+        const selfAutonomyStartedAt = Date.now();
+        const autonomyPlan = this.organismSystems.self.autonomousPersonhood.plan(autonomyPlanInput);
+        recordSubsystemInvocation('self', 'autonomousPersonhood.plan', 'completed', {
+            tick: autonomyPlanInput.tick, externalInput: autonomyPlanInput.externalInput,
+            energy01: autonomyPlanInput.energy01, uncertainty01: autonomyPlanInput.uncertainty01,
+            goalPressure01: autonomyPlanInput.goalPressure01, activeGoals: autonomyPlanInput.activeGoals,
+        }, { initiative01: autonomyPlan.initiative01, autonomousAllowed: autonomyPlan.autonomousAllowed, reason: autonomyPlan.reason, agendaItemId: autonomyPlan.agendaItem?.id ?? null },
+        ['self:autonomous-personhood-plan:' + autonomyPlanInput.tick], Date.now() - selfAutonomyStartedAt);
         const autonomousRuntime = this.organismSystems.agency.autonomousRuntimeLife.tick({ tick: state.tick + 1, at: Date.now(), externalSignal: hasExternalSignal, energy01: n.energy, uncertainty01: interoceptiveFrame.uncertainty01, novelty01: n.novelty, goalPressure01: clamp(n.goalPressure * .5 + p68Goals.goalPressure01 * .5), homeostaticPressure01: p66Homeostasis.pressure01, initiative01: autonomyPlan.initiative01, predictionError01: Math.max(state.predictionError, interoceptiveFrame.predictionError01), resourcePressure01: 1 - this.cognitiveRuntime.cognitiveResourceEconomy.externalInteractionBudget01() });
         this.persisted.system.autonomousRuntimeLife = this.organismSystems.agency.autonomousRuntimeLife.snapshot();
         if (autonomousRuntime.shouldAct && autonomousRuntime.autonomous && autonomousRuntime.activity)
@@ -5270,7 +5581,13 @@ export class OrganismCore {
         if (pressureTotal > .52)
             this.cognitiveRuntime.cognitiveField.addPressure('attention-debt', 'multiple unresolved pressures are competing for attention', pressureTotal, [], .02);
         if (this.config.enableWorldModel && effectiveWorldContext) {
+            const worldGroundingStartedAt = Date.now();
             const worldGrounding = this.worldSubsystem.observeGroundedContext(effectiveWorldContext);
+            recordSubsystemInvocation('world', 'WorldSubsystemRuntime.observeGroundedContext', 'completed', {
+                tick: state.tick, locationDigest: effectiveWorldContext.location ? subsystemReceiptDigest(effectiveWorldContext.location) : null,
+                objectCount: effectiveWorldContext.objects?.length ?? 0, eventCount: effectiveWorldContext.events?.length ?? 0,
+            }, { modelAgreement01: worldGrounding.modelAgreement01 },
+            ['world:grounded-context:' + state.tick], Date.now() - worldGroundingStartedAt);
             if (worldGrounding.modelAgreement01 < 0.55)
                 this.cognitiveRuntime.cognitiveField.addPressure('contradiction', `world-model-disagreement:${(1 - worldGrounding.modelAgreement01).toFixed(3)}`, 1 - worldGrounding.modelAgreement01, ['world-model-ensemble'], .02);
         }
@@ -5280,15 +5597,29 @@ export class OrganismCore {
             : memoryQuery !== 'current context' ? 'active-goal-fallback' : 'context-fallback';
         // Honor the planner's memory budget for every recall path; internal-goal fallback
         // must not silently bypass a decision to skip memory for this cognitive cycle.
+        const advancedMemoryRetrievalStartedAt = Date.now();
         const advancedRetrieved = !cognitiveExecutionPlan.run.memory
             ? []
             : observation.text && memoryQuery === observation.text
                 ? cognitionMemoryItems.slice(0, 4)
                 : (await this.memorySubsystem.fabric.retrieveForCognition(memoryQuery, 8, n.goalPressure, 1 - state.needs.identityCoherence, { tick: state.tick })).slice(0, 4);
+        if (cognitiveExecutionPlan.run.memory && !(observation.text && memoryQuery === observation.text)) {
+            memoryInvocationDurationMs += Date.now() - advancedMemoryRetrievalStartedAt;
+        }
         const adaptiveMemoryStrategyFrame = this.adaptiveMemoryStrategyReadout.prepare({ items: advancedRetrieved as unknown as import('../developmental/MemoryOS2.ts').MemoryItem2[], query: memoryQuery, tick: state.tick, at: state.at });
         // This projection is the current retrieval result, including a valid empty result.
         // It must never retain the earlier partial recall or imply that stored memories were retrieved now.
         this.persisted.facets.memory.lastRetrievedMemoryIds = advancedRetrieved.map(m => m.id);
+        // The write policy only ever saw the write itself, so its history stayed at one
+        // observation per memory and the stability gate could never fire. Retrieval is the
+        // reinforcement evidence that makes the per-memory history real.
+        for (const retrieved of advancedRetrieved.slice(0, 4))
+            this.organismSystems.memory.memoryWritePolicy.observeReinforcement({
+                tick: state.tick,
+                id: retrieved.id,
+                salience01: Number(retrieved.salience ?? retrieved.confidence ?? 0.5),
+                predictionError01: Number(retrieved.predictionError ?? 0),
+            });
         let memoryWorldApplication: {
             strength01: number;
             applied: boolean;
@@ -7057,9 +7388,80 @@ export class OrganismCore {
             predictionError01: state.predictionError, uncertainty01: n.uncertainty, novelty01: n.novelty, identity01: identityContinuity.continuity,
             bodyEnergy01: n.energy, thermal01: observation.embodiment?.thermalStrain01 ?? .2, memoryPressure01: clamp(memorySizeNow / 1600), realityGap01: p57RealitySummary.meanRealityGap01,
         });
+        const decisionWorkspaceCandidates = governedCandidates.slice(0, 8).map(c => ({
+            id: c.id, source: 'decision', salience: clamp(c.score),
+            features: [c.score, c.predictedUtility, c.predictedNeedRelief, c.predictedCost, c.confidence, state.predictionError,
+                state.needs.uncertainty, state.needs.novelty, state.needs.cognitiveLoad, state.needs.energy, socialNeuralFrame.higherOrderBelief01, socialNeuralFrame.confidence01],
+            content: { action: c.action, goalId: c.goalId ?? null },
+        }));
+        // Admit compact, typed signals from the other live cognitive domains into
+        // the same workspace pass. These are summaries, not factual memory writes
+        // or executable actions; decision ownership remains with the coordinator.
+        const workspaceSignalFeatures = [
+            n.novelty, n.uncertainty, state.predictionError, p51Summary.groundingQuality01,
+            p50Summary.selfWorldAlignment01, p57RealitySummary.meanRealityGap01,
+            identityContinuity.continuity, n.energy, state.needs.cognitiveLoad,
+            socialNeuralFrame.confidence01, socialNeuralFrame.higherOrderBelief01, state.attentionBudget,
+        ];
+        const cognitiveSignalCandidates = [
+            {
+                id: `workspace:perception:${state.tick}`, source: 'perception',
+                salience: clamp(n.novelty * .35 + n.uncertainty * .3 + state.predictionError * .2 + state.attentionBudget * .15),
+                features: workspaceSignalFeatures, content: { signal: 'perception-summary' },
+            },
+            {
+                id: `workspace:memory-grounding:${state.tick}`, source: 'memory-grounding',
+                salience: clamp(p51Summary.groundingQuality01),
+                features: workspaceSignalFeatures, content: { signal: 'memory-grounding-summary' },
+            },
+            {
+                id: `workspace:world-model:${state.tick}`, source: 'world-model',
+                salience: clamp(p50Summary.selfWorldAlignment01 * .65 + (1 - p57RealitySummary.meanRealityGap01) * .35),
+                features: workspaceSignalFeatures, content: { signal: 'world-model-summary' },
+            },
+            {
+                id: `workspace:motivation:${state.tick}`, source: 'motivation',
+                salience: clamp(state.needs.novelty * .3 + state.needs.uncertainty * .2 + state.needs.cognitiveLoad * .15 + (1 - state.needs.energy) * .35),
+                features: workspaceSignalFeatures, content: { signal: 'motivation-summary' },
+            },
+            {
+                id: `workspace:social:${state.tick}`, source: 'social',
+                salience: clamp(socialNeuralFrame.higherOrderBelief01 * .5 + socialNeuralFrame.confidence01 * .5),
+                features: workspaceSignalFeatures, content: { signal: 'social-summary' },
+            },
+            {
+                id: `workspace:self-model:${state.tick}`, source: 'self-model',
+                salience: clamp(identityContinuity.continuity),
+                features: workspaceSignalFeatures, content: { signal: 'identity-continuity-summary' },
+            },
+            {
+                id: `workspace:embodiment:${state.tick}`, source: 'embodiment',
+                salience: clamp(n.energy * .55 + (1 - (observation.embodiment?.thermalStrain01 ?? .2)) * .45),
+                features: workspaceSignalFeatures, content: { signal: 'embodiment-summary' },
+            },
+        ];
+        const globalWorkspace = this.cognitiveRuntime.globalWorkspace.compete(
+            [...decisionWorkspaceCandidates, ...cognitiveSignalCandidates],
+            [state.needs.uncertainty, state.needs.novelty, state.predictionError, state.attentionBudget, ...centralBrainFrame.broadcast],
+        );
+        this.persisted.facets.cognition.globalWorkspace = globalWorkspace;
+        // Workspace ignition is the aggregate broadcast; this bounded per-candidate
+        // support carries coalition membership into the same arbitration pass.
+        const workspaceCoalitionSupportById = new Map<string, number>();
+        globalWorkspace.selectedIds.forEach((candidateId, index) => {
+            workspaceCoalitionSupportById.set(
+                candidateId,
+                Math.min(0.03, clamp(Number(globalWorkspace.weights[index] ?? 0)) * 0.06),
+            );
+        });
+        for (const candidate of governedCandidates) {
+            const support = workspaceCoalitionSupportById.get(candidate.id) ?? 0;
+            if (support > 0)
+                candidate.score = clamp(candidate.score + support);
+        }
         const integrationSignals = {
             identity01: identityContinuity.continuity,
-            workspace01: this.persisted.facets.consciousness.workspaceIgnition.ignitionStrength,
+            workspace01: globalWorkspace.ignition01,
             metacognitive01: clamp(this.persisted.facets.consciousness.metacognition.metacognitiveAccuracy * .55 + metacognitiveNeuralFrame.predictionCalibration01 * .45),
             predictionError01: state.predictionError, uncertainty01: n.uncertainty, novelty01: n.novelty,
             grounding01: p51Summary.groundingQuality01, causal01: p50Summary.selfWorldAlignment01,
@@ -7951,8 +8353,15 @@ export class OrganismCore {
             externalEvidence: Boolean(observation.success != null || observation.reward != null),
             outcome01: observation.success ?? observation.reward ?? null,
         });
-        this.organismSystems.research.p77RealityExperimentOS.record(state.tick, { capabilityId: 'organism-outcome', before01: clamp(selectedIntent?.predictedUtility ?? p73Capability.capability01), after01: clamp(observation.success ?? observation.reward ?? 0), evidence: observation.success != null || observation.reward != null ? 'external-outcome' : 'none', context: `mode=${p74Frame.mode};memory=${p75Plan.retrievalFocus};action=${selectedIntent?.action ?? 'none'}` });
+        const researchOutcomeInput: import('../system/P77RealityExperimentOS.ts').P77Outcome = { capabilityId: 'organism-outcome', before01: clamp(selectedIntent?.predictedUtility ?? p73Capability.capability01), after01: clamp(observation.success ?? observation.reward ?? 0), evidence: observation.success != null || observation.reward != null ? 'external-outcome' : 'none', context: `mode=${p74Frame.mode};memory=${p75Plan.retrievalFocus};action=${selectedIntent?.action ?? 'none'}` };
+        const researchInvocationStartedAt = Date.now();
+        this.organismSystems.research.p77RealityExperimentOS.record(state.tick, researchOutcomeInput);
         this.organismSystems.research.p77RealityExperimentOS.noteComplexity(clamp((this.persisted.traces.length / 320) * .25 + (this.persisted.facets.memory.eventLog.length / 768) * .25 + (memorySizeNow / 1600) * .25 + (p74RecentModesNow / 32) * .25));
+        const researchOutcomeSnapshot = this.organismSystems.research.p77RealityExperimentOS.snapshot();
+        recordSubsystemInvocation('research', 'P77RealityExperimentOS.record', 'completed', {
+            tick: state.tick, capabilityId: researchOutcomeInput.capabilityId,
+            evidence: researchOutcomeInput.evidence, before01: researchOutcomeInput.before01, after01: researchOutcomeInput.after01,
+        }, researchOutcomeSnapshot, ['research:p77-reality-experiment:' + state.tick], Date.now() - researchInvocationStartedAt);
         if (!spineOnly && p71Consistency.repairPressure01 > .62 && selectedIntent && !['rest', 'verify', 'reflect'].includes(selectedIntent.action)) {
             const repairCandidate = governedCandidates.find(c => c.action === 'verify') ?? governedCandidates.find(c => c.action === 'reflect') ?? null;
             if (repairCandidate && repairCandidate.score >= selectedIntent.score - .16) {
@@ -8109,13 +8518,6 @@ export class OrganismCore {
         const wsItems = candidates.slice(0, 8).map(c => ({ id: c.id, source: 'decision', content: { action: c.action, goalId: c.goalId, score: c.score }, salience: c.score, createdAt: state.at }));
         const ws2 = this.memorySubsystem.workspaceV2.compete(wsItems, state.tick);
         this.persisted.facets.memory.workspace = ws2;
-        const globalWorkspace = this.cognitiveRuntime.globalWorkspace.compete(candidates.slice(0, 8).map(c => ({
-            id: c.id, source: 'decision', salience: clamp(c.score),
-            features: [c.score, c.predictedUtility, c.predictedNeedRelief, c.predictedCost, c.confidence, state.predictionError,
-                state.needs.uncertainty, state.needs.novelty, state.needs.cognitiveLoad, state.needs.energy, socialNeuralFrame.higherOrderBelief01, socialNeuralFrame.confidence01],
-            content: { action: c.action, goalId: c.goalId ?? null },
-        })), [state.needs.uncertainty, state.needs.novelty, state.predictionError, state.attentionBudget, ...centralBrainFrame.broadcast]);
-        this.persisted.facets.cognition.globalWorkspace = globalWorkspace;
         const p48Awareness = this.p48Awareness.step({
             now: state.at,
             attention01: state.attentionBudget,
@@ -8353,6 +8755,13 @@ export class OrganismCore {
             this.memorySubsystem.events.append(makeEvent('action-authorized', state.tick, audit as any));
         }
         if (selectedIntent) {
+            this.cognitiveRuntime.globalWorkspace.registerDecision({
+                decisionId: decision.id,
+                tick: decision.tick,
+                action: selectedIntent.action,
+                at: decision.createdAt,
+            });
+            this.persisted.facets.cognition.globalWorkspace = this.cognitiveRuntime.globalWorkspace.snapshot();
             this.cognitiveRuntime.canonicalTemporalCredit.registerDecision({
                 decisionId: decision.id,
                 tick: decision.tick,
@@ -8426,6 +8835,9 @@ export class OrganismCore {
         const planEvent = this.cognitiveRuntime.cognitiveEventFabric.append({ tick: state.tick, stage: 'plan', source: 'core.plan-selection', parentIds: [goalEvent.id, predictionEvent.id], confidence01: clamp(Number(selectedIntent?.confidence ?? .5)), payload: { candidateCount: governedCandidates.length, candidateActions: governedCandidates.slice(0, 7).map(candidate => candidate.action), selectedAction, autonomous: autonomousChosen } });
         const actionEvent = this.cognitiveRuntime.cognitiveEventFabric.append({ tick: state.tick, stage: 'action', source: 'core.organism-policy', parentIds: [planEvent.id, predictionEvent.id, observationEvent.id], confidence01: clamp(Number(selectedIntent?.confidence ?? .5)), payload: { action: selectedAction, autonomous: autonomousChosen } });
         this.cognitiveCycleAnchors = { observation: observationEvent.id, prediction: predictionEvent.id, appraisal: appraisalEvent.id, attention: attentionEvent.id, memory: memoryEvent.id, goal: goalEvent.id, plan: planEvent.id, action: actionEvent.id };
+        // Keep the originating cycle's anchors on its decision trace. A later
+        // feedback call can arrive after other cycles have replaced the live anchors.
+        decision.cognitiveEventAnchors = { ...this.cognitiveCycleAnchors };
         const actionSelectionOpClosed = closeOperationSemanticEvidence(actionSelectionOpOpen, { action: selectedAction, decisionId: decision.id, actionEventId: actionEvent.id }, { action: selectedAction, confidence: clamp(Number(selectedIntent?.confidence ?? .5)), predictionEventId: predictionEvent.id }, { effectMatched: Boolean(actionEvent.id) && decision.id === this.persisted.traces[0]?.id, invariant01: decision.selected === null || decision.selected?.action === selectedAction ? 1 : 0, closedAt: state.at });
         this.persisted.system.operationSemanticEvidence = [...(this.persisted.system.operationSemanticEvidence ?? []), actionSelectionOpClosed].slice(-256);
         const realityClass = observation.text ? 'user-reported' : observation.embodiment ? 'device-observation' : observation.worldContext ? 'external-observation' : 'model-generated';
@@ -8509,11 +8921,18 @@ export class OrganismCore {
             this.persisted.system.memoryCausalEconomy = this.organismSystems.memory.memoryCausalEconomy.snapshot();
         }
         if (memItem) {
+            // Assimilated write policy: bounded gain from channel reliability + error-regime shift.
+            // `shadow` (default) only records the decision; `active` applies it to the retention input.
+            const writePolicy = this.organismSystems.memory.memoryWritePolicy;
+            const writeDecision = writePolicy.decide({
+                tick: state.tick, id: memItem.id, salience01: memItem.salience,
+                predictionError01: memItem.predictionError, dormant: Boolean(memItem.dormant),
+            });
             const assessment = this.organismSystems.memory.memoryRetentionEconomy.assess({
                 tick: state.tick,
                 at: state.at,
                 id: memItem.id,
-                salience01: memItem.salience,
+                salience01: writeDecision.mode === 'active' ? clamp(memItem.salience * writeDecision.writeGain01) : memItem.salience,
                 identity01: memItem.identityRelevance,
                 goal01: memItem.goalRelevance,
                 social01: memItem.socialRelevance,
@@ -8534,7 +8953,7 @@ export class OrganismCore {
                 identityRelevance: clamp(memItem.identityRelevance * .96 + (emotionEpisode.appraisal.selfRelevance01 * .04)),
                 goalRelevance: clamp(memItem.goalRelevance * .94 + (emotionEpisode.appraisal.goalCongruence01 * .06)),
                 salience: clamp(memItem.salience * .82 + emotionEpisode.memorySalienceMultiplier01 * .18),
-                dormant: assessment.action !== 'retain',
+                dormant: assessment.action !== 'retain' && !(writeDecision.mode === 'active' && writeDecision.promote),
             }, `memory-economy:${assessment.consolidation}`) : null;
             if (memItem && assessment.id) {
                 this.organismSystems.memory.memoryRetentionEconomy.recordConsolidation({
@@ -8543,6 +8962,7 @@ export class OrganismCore {
                     goalGain01: clamp(emotionEpisode.appraisal.goalCongruence01 * .06), reason: assessment.reason,
                 });
                 this.organismSystems.memory.memoryRetentionEconomy.observeOutcome({ score01: assessment.score01, observedUtility01: clamp(Number(success ?? .5) * .62 + (1 - surprise) * .18 + emotionEpisode.appraisal.goalCongruence01 * .20), features: assessment.utility, learningRate01: .035 });
+                writePolicy.observeOutcome({ tick: state.tick, id: memItem.id, success01: Number(success ?? .5), predictionError01: memItem.predictionError, retentionScore01: assessment.score01 });
                 const opOpen = openOperationSemanticEvidence({ operationId: `memory-retention:${state.tick}:${memItem.id}`, owner: 'MemoryRetentionEconomy.assess', domain: 'memory', stateBefore: { id: memItem.id, score: assessment.score01, bytes: assessment.estimatedBytes }, input: { action: assessment.action, density: assessment.netValuePerByte01 }, expectedEffect: { dormant: assessment.action !== 'retain' }, evidenceKind: 'integration', openedAt: state.at });
                 const opClosed = closeOperationSemanticEvidence(opOpen, { dormant: assessment.action !== 'retain', score: assessment.score01 }, { action: assessment.action, consolidation: assessment.consolidation }, { effectMatched: Boolean(consolidated) && Boolean(assessment.action), invariant01: 1, closedAt: state.at });
                 this.persisted.system.operationSemanticEvidence = [...(this.persisted.system.operationSemanticEvidence ?? []), opClosed].slice(-256);
@@ -8550,6 +8970,7 @@ export class OrganismCore {
             if (consolidated)
                 this.memorySubsystem.fabric.projectCompatibility(48);
             this.persisted.system.memoryRetentionEconomy = this.organismSystems.memory.memoryRetentionEconomy.snapshot();
+            this.persisted.system.memoryWritePolicy = writePolicy.snapshot();
         }
         if (memItem && resultMode !== 'operational')
             this.persisted.facets.advanced.memoryFabric = this.memorySubsystem.fabric.snapshot();
@@ -8571,6 +8992,14 @@ export class OrganismCore {
                 procedural01: (m.kind === 'procedural' || m.id === memItem?.id && selectedAction !== 'wait' && state.lastActionSuccess === 1) ? 1 : 0, storageCost01: clamp((m.content?.length ?? 0) / 1800),
                 reinforcementGate01: selectedBgGate01, redundancy01: clamp(m.retrievalCount > 0 ? .8 : 0), semanticCompression01: clamp((m.content?.length ?? 0) / 1800)
             }));
+            // Measurement only: record what the bounded deep-fraction policy would route from the
+            // real candidate batch, instead of the single-item batch `decide()` sees per write.
+            this.organismSystems.memory.memoryWritePolicy.planDeepWork(consolidationCandidates.map((candidate: any) => ({
+                id: String(candidate.id ?? ''),
+                predictionError01: Number(candidate.predictionError01 ?? 0),
+                uncertainty01: Number(candidate.uncertainty01 ?? 0),
+            })));
+            this.persisted.system.memoryWritePolicy = this.organismSystems.memory.memoryWritePolicy.snapshot();
             const consolidation = this.memorySubsystem.memoryLifecycleAuthority.consolidate({ candidates: consolidationCandidates, batchSize: state.tick % 48 === 0 ? 12 : 4, pressure01: p66Homeostasis.pressure01, awake01: observation.embodiment?.awake === false ? 0 : 1 });
             const consolidationFeedback = this.memorySubsystem.consolidationController.applyOutcomeFeedback({ action: selectedAction, predicted01: clamp(selectedIntent?.predictedUtility ?? .5), actual01: clamp(state.lastActionSuccess == null ? .5 : (state.lastActionSuccess ? 1 : 0)), surprise01: state.predictionError, reinforcementGate01: selectedBgGate01 });
             this.persisted.facets.advanced.consolidationFeedback = consolidationFeedback;
@@ -8588,6 +9017,11 @@ export class OrganismCore {
         if (state.tick % 8 === 0)
             this.memorySubsystem.fabric.maintain({
                 tick: state.tick, pressure01: p66Homeostasis.pressure01,
+                // Assimilated write policy re-weights byte-budget eviction order. In `shadow`
+                // (default) `evictionWeight01` returns 1, so the ordering is unchanged.
+                ...(this.organismSystems.memory.memoryWritePolicy.getMode() === 'off' ? {} : {
+                    valueAdjustment: (row: { id: string }) => this.organismSystems.memory.memoryWritePolicy.evictionWeight01(row.id),
+                }),
                 maxItems: p66Homeostasis.pressure01 > .92 ? Math.min(720, p75Plan.canonicalBudget) : p66Homeostasis.pressure01 > .78 ? Math.min(960, p75Plan.canonicalBudget) : p75Plan.canonicalBudget,
                 ...(state.tick % 32 === 0 || p66Homeostasis.pressure01 > .82 ? {
                     hotBudget: p75Plan.hotBudget, warmBudget: p75Plan.warmBudget, coldBudget: p75Plan.coldBudget, identityTension01: p75Plan.retrievalFocus === 'identity-critical' ? .78 : experienceBeforeTick.identityGravity.tension01,
@@ -8793,12 +9227,32 @@ export class OrganismCore {
             consumedStageReceipts: [],
             outputHash: createHash('sha256').update(JSON.stringify(memoryEvidence)).digest('hex'),
         };
+        recordSubsystemInvocation('memory', 'MemoryFabric.retrieveForCognition', memoryStatus, {
+            queryDigest: memoryQueryDigest, queryKind: memoryQueryKind, requestedLimit: memoryEvidence.requestedLimit,
+        }, memoryEvidence, currentCycleRetrievedMemoryIds, memoryInvocationDurationMs);
+        if (!subsystemInvocationDrafts.world) {
+            recordSubsystemInvocation('world', 'WorldSubsystemRuntime.observeGroundedContext', 'skipped', {
+                worldModelEnabled: this.config.enableWorldModel === true, contextAvailable: Boolean(effectiveWorldContext),
+            }, { reason: 'grounded-world-context-not-scheduled' }, [], 0);
+        }
+        if (!subsystemInvocationDrafts.embodiment) {
+            recordSubsystemInvocation('embodiment', 'PerceptualEvidenceCompiler.compile', 'skipped', {
+                perceptionRefresh: Boolean(perceptionRefresh),
+            }, { reason: 'perceptual-refresh-not-scheduled' }, [], 0);
+        }
+        const subsystemReceiptOwners = ['self','governance','memory','world','embodiment','agency','research'] as const;
+        const subsystemReceipts = subsystemReceiptOwners.map(system => {
+            const draft = subsystemInvocationDrafts[system];
+            if (!draft) throw new Error('missing-cognitive-subsystem-invocation:' + system);
+            return { id: `${cycleId}:${system}`, cycleId, tick: state.tick, system, ...draft };
+        });
         const stageEvidence: import('../system/CognitiveStageReceipt.ts').CognitiveCycleStageEvidence = {
             tick: state.tick,
             cycleId,
             attention: attentionEvidence,
             memory: memoryEvidence,
             receipts: [attentionReceipt, memoryReceipt],
+            subsystemReceipts,
         };
         if (resultMode === 'operational') {
             return {
@@ -8990,6 +9444,10 @@ export class OrganismCore {
         complexityProxy01?: number;
     }) { const r = this.worldSubsystem.p57RealityFirstObservatory.observe({ tick: this.persisted.state.tick, at: Date.now(), ...input }); this.persisted.facets.advanced.p57RealityFirstObservatory = this.worldSubsystem.p57RealityFirstObservatory.snapshot(); return r; }
     async feedback(outcome: {
+        /** Exact historical decision to resolve when feedback arrives asynchronously. */
+        decisionId?: string;
+        /** Stable external feedback identity; replays are idempotent in bounded learners. */
+        outcomeId?: string;
         success?: number;
         reward?: number;
         surprise?: number;
@@ -9008,7 +9466,68 @@ export class OrganismCore {
         }
         if (!this.ready)
             throw new Error('OrganismCore.init() must be called first');
+        const trace = outcome.decisionId
+            ? this.persisted.traces.find(candidate => candidate.id === outcome.decisionId)
+            : this.persisted.traces[0];
+        if (outcome.decisionId && !trace)
+            throw new Error('decision-feedback-target-not-found');
         const state = this.persisted.state;
+        const delayedFeedback = Boolean(trace && trace.id !== this.persisted.traces[0]?.id);
+        const feedbackCycleAnchors: Partial<Record<'observation' | 'prediction' | 'appraisal' | 'attention' | 'memory' | 'goal' | 'plan' | 'action', string>> =
+            trace?.cognitiveEventAnchors ?? (delayedFeedback ? {} : this.cognitiveCycleAnchors);
+        if (outcome.outcomeId !== undefined &&
+            (typeof outcome.outcomeId !== 'string' || !outcome.outcomeId.trim() ||
+                outcome.outcomeId.trim().length > 180 || /[\u0000-\u001f\u007f]/.test(outcome.outcomeId)))
+            throw new Error('invalid-feedback-outcome-id');
+        const feedbackContentFingerprint = sha256Stable({
+            decisionId: trace?.id ?? null,
+            success: outcome.success ?? null,
+            reward: outcome.reward ?? null,
+            surprise: outcome.surprise ?? null,
+            notes: outcome.notes ?? null,
+            evidenceSource: outcome.evidenceSource ?? null,
+            learning: outcome.learning ?? null,
+            worldEvent: outcome.worldEvent ?? null,
+            worldTransition: outcome.worldTransition ?? null,
+            evaluationContextFamily: outcome.evaluationContextFamily ?? null,
+            evaluationPhase: outcome.evaluationPhase ?? null,
+            observation: outcome.observation ?? null,
+        });
+        // When the caller omits outcomeId, derive a stable ID from the payload.
+        // Identical retries remain idempotent, while a genuinely new observation
+        // about the same decision is allowed as a separate outcome.
+        const feedbackOutcomeId = outcome.outcomeId === undefined
+            ? `feedback:${trace?.id ?? state.tick}:${feedbackContentFingerprint.slice(0, 24)}`
+            : outcome.outcomeId.trim();
+        const feedbackEventKey = sha256Stable({ decisionId: trace?.id ?? null, outcomeId: feedbackOutcomeId });
+        const feedbackOutcomeEventId = `cef:outcome:${feedbackEventKey.slice(0, 56)}`;
+        const feedbackInputFingerprint = sha256Stable({
+            decisionId: trace?.id ?? null,
+            outcomeId: feedbackOutcomeId,
+            contentFingerprint: feedbackContentFingerprint,
+        });
+        const feedbackFinalizationEventId = `cef:feedback-finalized:${feedbackEventKey.slice(0, 48)}`;
+        const priorFeedbackFinalization = this.cognitiveRuntime.cognitiveEventFabric.findById(feedbackFinalizationEventId);
+        if (priorFeedbackFinalization) {
+            if (priorFeedbackFinalization.stage !== 'metacognitive-episode' ||
+                priorFeedbackFinalization.payload.feedbackInputFingerprint !== feedbackInputFingerprint ||
+                priorFeedbackFinalization.payload.decisionId !== (trace?.id ?? null))
+                throw new Error('feedback-outcome-id-conflict');
+            return;
+        }
+        const priorOutcomeOwner = this.cognitiveRuntime.cognitiveEventFabric.recent(512)
+            .find(event => event.stage === 'outcome' && event.payload.outcomeId === feedbackOutcomeId);
+        if (priorOutcomeOwner && priorOutcomeOwner.payload.decisionId !== (trace?.id ?? null))
+            throw new Error('feedback-outcome-id-conflict');
+        const workspaceOutcomeOwner = this.cognitiveRuntime.globalWorkspace.snapshot().decisionReceipts
+            .find(receipt => receipt.outcomeIds.includes(feedbackOutcomeId));
+        if (workspaceOutcomeOwner && workspaceOutcomeOwner.decisionId !== (trace?.id ?? null))
+            throw new Error('feedback-outcome-id-conflict');
+        const priorFeedbackEvent = this.cognitiveRuntime.cognitiveEventFabric.findById(feedbackOutcomeEventId);
+        if (priorFeedbackEvent && (priorFeedbackEvent.stage !== 'outcome' ||
+            priorFeedbackEvent.payload.feedbackInputFingerprint !== feedbackInputFingerprint ||
+            priorFeedbackEvent.payload.decisionId !== (trace?.id ?? null)))
+            throw new Error('feedback-outcome-id-conflict');
         // P80 is read-only during feedback; keep one detached view instead of cloning it
         // repeatedly for each downstream learning/neural branch.
         const p80FeedbackState = this.selfSubsystem.p80UnifiedSelfState.snapshot();
@@ -9052,7 +9571,6 @@ export class OrganismCore {
         if (outcome.notes)
             this.cognitiveRuntime.sourceMonitor.add('system', 'feedback-note', 0.7, 'hypothesis');
         this.persisted.facets.cognition.sources = this.cognitiveRuntime.sourceMonitor.snapshot();
-        const trace = this.persisted.traces[0];
         const feedbackEmotion = this.cognitiveRuntime.emotionAppraisal.appraise({ tick: state.tick, at: state.at, goalPressure01: state.needs.goalPressure, goalCongruence01: success, controllability01: 1 - state.needs.uncertainty, novelty01: clamp(state.needs.novelty * .6 + surprise * .4), selfRelevance01: state.needs.identityCoherence, socialMeaning01: state.needs.socialNeed, uncertainty01: state.needs.uncertainty, predictionError01: surprise, homeostaticPressure01: clamp((1 - state.needs.energy) * .4 + state.needs.cognitiveLoad * .25 + state.needs.uncertainty * .2 + surprise * .15), energy01: state.needs.energy, success01: gatedSuccess01, external: Boolean(outcome.evidenceSource) });
         const feedbackFeeling = this.cognitiveRuntime.emotionAppraisal.inferFeeling(feedbackEmotion, { energy01: state.needs.energy, cognitiveLoad01: state.needs.cognitiveLoad, uncertainty01: state.needs.uncertainty, selfFocus01: state.needs.identityCoherence });
         const feedbackCalibration = this.cognitiveRuntime.emotionAppraisal.recordOutcome({ action: trace?.selected?.action ?? feedbackEmotion.actionTendency, success01: gatedSuccess01, surprise01: gatedSurprise01, regulationCost01: this.cognitiveRuntime.emotionAppraisal.regulationPressure01() });
@@ -9160,22 +9678,57 @@ export class OrganismCore {
         }
         this.evidenceResearchSubsystem.shadowOrganism.observeOutcome({ tick: state.tick, actualSuccess: success, actualAction: trace?.selected?.action ?? 'wait' });
         this.cognitiveRuntime.longitudinal.recordOutcome(gatedSuccess01);
-        const outcomeEvent = this.cognitiveRuntime.cognitiveEventFabric.append({ tick: state.tick, stage: 'outcome', source: outcome.evidenceSource ?? (outcome.worldTransition ? 'simulator' : 'feedback'), parentIds: [this.cognitiveCycleAnchors.action, this.cognitiveCycleAnchors.prediction].filter(Boolean) as string[], external: externalEvidenceSources.includes(String(outcome.evidenceSource ?? '').toLowerCase()), confidence01: clamp(1 - surprise), payload: { success, reward: outcome.reward ?? null, surprise } });
-        const learningEvent = this.cognitiveRuntime.cognitiveEventFabric.append({ tick: state.tick, stage: 'learning', source: 'outcome-learning', parentIds: [outcomeEvent.id, this.cognitiveCycleAnchors.action].filter(Boolean) as string[], confidence01: clamp(1 - surprise), payload: { predictionError: state.predictionError, uncertainty: state.needs.uncertainty } });
-        const selfUpdateEvent = this.cognitiveRuntime.cognitiveEventFabric.append({ tick: state.tick, stage: 'self-update', source: 'self-model', parentIds: [learningEvent.id, outcomeEvent.id], confidence01: clamp(state.needs.identityCoherence), payload: { identityCoherence: state.needs.identityCoherence } });
-        const cycleStageIds = { observation: this.cognitiveCycleAnchors.observation, prediction: this.cognitiveCycleAnchors.prediction, appraisal: this.cognitiveCycleAnchors.appraisal, attention: this.cognitiveCycleAnchors.attention, memory: this.cognitiveCycleAnchors.memory, goal: this.cognitiveCycleAnchors.goal, plan: this.cognitiveCycleAnchors.plan, action: this.cognitiveCycleAnchors.action, outcome: outcomeEvent.id, learning: learningEvent.id, 'self-update': selfUpdateEvent.id };
-        // Close the action→outcome→learning trace into canonical episodic memory.
-        // Replayed feedback reuses the CEF event and MemoryOS2 projection IDs.
-        const metacognitiveObservationEventId = this.cognitiveCycleAnchors.observation;
-        const metacognitivePredictionEventId = this.cognitiveCycleAnchors.prediction;
-        const metacognitiveActionEventId = this.cognitiveCycleAnchors.action;
+        const decisionCycleTick = trace?.tick ?? state.tick;
+        const feedbackEventTick = delayedFeedback ? state.tick : decisionCycleTick;
+        const outcomeEvent = this.cognitiveRuntime.cognitiveEventFabric.append({
+            id: feedbackOutcomeEventId,
+            tick: feedbackEventTick,
+            stage: 'outcome',
+            source: outcome.evidenceSource ?? (outcome.worldTransition ? 'simulator' : 'feedback'),
+            parentIds: [feedbackCycleAnchors.action, feedbackCycleAnchors.prediction].filter(Boolean) as string[],
+            external: externalEvidenceSources.includes(String(outcome.evidenceSource ?? '').toLowerCase()),
+            confidence01: clamp(1 - surprise),
+            payload: {
+                decisionId: trace?.id ?? null, decisionTick: trace?.tick ?? null,
+                outcomeTick: state.tick, outcomeId: feedbackOutcomeId,
+                feedbackInputFingerprint, success, reward: outcome.reward ?? null, surprise,
+            },
+        });
+        const learningEvent = this.cognitiveRuntime.cognitiveEventFabric.append({
+            id: `cef:learning:${feedbackEventKey.slice(0, 56)}`,
+            tick: feedbackEventTick, stage: 'learning', source: 'outcome-learning',
+            parentIds: [outcomeEvent.id, feedbackCycleAnchors.action].filter(Boolean) as string[],
+            confidence01: clamp(1 - surprise),
+            payload: { decisionId: trace?.id ?? null, outcomeId: feedbackOutcomeId, feedbackInputFingerprint },
+        });
+        const selfUpdateEvent = this.cognitiveRuntime.cognitiveEventFabric.append({
+            id: `cef:self-update:${feedbackEventKey.slice(0, 48)}`,
+            tick: feedbackEventTick, stage: 'self-update', source: 'self-model',
+            parentIds: [learningEvent.id, outcomeEvent.id],
+            confidence01: clamp(trace?.stateBefore.needs.identityCoherence ?? 0.5),
+            payload: { decisionId: trace?.id ?? null, outcomeId: feedbackOutcomeId, feedbackInputFingerprint },
+        });
+        const cycleStageIds = delayedFeedback ? undefined : {
+            observation: feedbackCycleAnchors.observation, prediction: feedbackCycleAnchors.prediction,
+            appraisal: feedbackCycleAnchors.appraisal, attention: feedbackCycleAnchors.attention,
+            memory: feedbackCycleAnchors.memory, goal: feedbackCycleAnchors.goal,
+            plan: feedbackCycleAnchors.plan, action: feedbackCycleAnchors.action,
+            outcome: outcomeEvent.id, learning: learningEvent.id, 'self-update': selfUpdateEvent.id,
+        };
+        // Close the outcome on the originating decision's CEF branch, not whichever
+        // cycle happens to be current when delayed feedback arrives.
+        const metacognitiveObservationEventId = feedbackCycleAnchors.observation;
+        const metacognitivePredictionEventId = feedbackCycleAnchors.prediction;
+        const metacognitiveActionEventId = feedbackCycleAnchors.action;
         if (metacognitiveObservationEventId && metacognitivePredictionEventId && metacognitiveActionEventId) {
             const metacognitiveSource = String(outcome.evidenceSource ?? (outcome.worldTransition ? 'simulator' : 'feedback')).slice(0, 80);
+            const decisionTick = trace?.tick ?? state.tick;
             const metacognitiveEpisode = recordAndPersistMetacognitiveEpisode(
                 this.cognitiveRuntime.cognitiveEventFabric,
                 {
-                    tick: state.tick,
-                    cycleId: 'nk1-cycle:' + state.tick + ':' + metacognitiveActionEventId,
+                    tick: decisionTick,
+                    outcomeTick: state.tick,
+                    cycleId: `nk1-cycle:${trace?.id ?? decisionTick}:outcome:${outcomeEvent.id}`,
                     observationEventId: metacognitiveObservationEventId,
                     predictionEventId: metacognitivePredictionEventId,
                     actionEventId: metacognitiveActionEventId,
@@ -9183,24 +9736,24 @@ export class OrganismCore {
                     learningEventId: learningEvent.id,
                     cycleStageIds,
                     predictedOutcomeHash: sha256Stable({
-                        tick: state.tick,
+                        tick: decisionTick,
                         action: trace?.selected?.action ?? 'wait',
                         predictedUtility: clamp(Number(trace?.selected?.predictedUtility ?? .5)),
                         confidence: clamp(Number(trace?.selected?.confidence ?? .5)),
                     }),
                     observedOutcomeHash: sha256Stable({
-                        tick: state.tick,
+                        decisionTick, outcomeTick: state.tick,
                         success: clamp(Number(success)),
                         reward: outcome.reward == null ? null : clamp(Number(outcome.reward)),
                         predictionError01: clamp(Number(surprise)),
                         evidenceSource: metacognitiveSource,
                     }),
                     decisionRationaleHash: sha256Stable({
-                        tick: state.tick,
+                        tick: decisionTick,
                         traceId: trace?.id ?? '',
                         action: trace?.selected?.action ?? 'wait',
-                        goalEventId: this.cognitiveCycleAnchors.goal ?? '',
-                        planEventId: this.cognitiveCycleAnchors.plan ?? '',
+                        goalEventId: feedbackCycleAnchors.goal ?? '',
+                        planEventId: feedbackCycleAnchors.plan ?? '',
                     }),
                     predictionError01: clamp(Number(surprise)),
                     confidence01: clamp(1 - Number(surprise)),
@@ -9217,16 +9770,23 @@ export class OrganismCore {
                 this.persisted.facets.advanced.consolidationController = this.memorySubsystem.consolidationController.snapshot();
             }
         }
-        const cycleLineage = this.cognitiveRuntime.cognitiveEventFabric.verifyOperationalCycle(cycleStageIds);
-        // Feedback can be reconciled more than once for a tick; the cycle verifier must close it only once.
-        // Treat duplicate closure as a bounded diagnostic no-op so learning/consolidation can still finish.
-        if (state.tick > this.lastClosedCognitiveCycleTick) {
-            this.cognitiveRuntime.unifiedCognitiveCycle.evaluate({ tick: state.tick, stageIds: cycleStageIds, parentIntegrity01: cycleLineage.complete ? cycleLineage.integrity01 : 0 });
-            this.lastClosedCognitiveCycleTick = state.tick;
+        if (cycleStageIds) {
+            const cycleLineage = this.cognitiveRuntime.cognitiveEventFabric.verifyOperationalCycle(cycleStageIds);
+            // Only the originating current-tick cycle may update operational-cycle coverage.
+            if (state.tick > this.lastClosedCognitiveCycleTick) {
+                this.cognitiveRuntime.unifiedCognitiveCycle.evaluate({ tick: state.tick, stageIds: cycleStageIds, parentIntegrity01: cycleLineage.complete ? cycleLineage.integrity01 : 0 });
+                this.lastClosedCognitiveCycleTick = state.tick;
+            } else {
+                this.persisted.system.cognitiveCycleDuplicateFeedback = { tick: state.tick, lastClosedTick: this.lastClosedCognitiveCycleTick, at: Date.now() };
+            }
+            this.cognitiveCycleAnchors = {};
         } else {
-            this.persisted.system.cognitiveCycleDuplicateFeedback = { tick: state.tick, lastClosedTick: this.lastClosedCognitiveCycleTick, at: Date.now() };
+            this.persisted.system.delayedCognitiveOutcome = {
+                decisionId: trace?.id ?? null, decisionTick: trace?.tick ?? null,
+                outcomeTick: state.tick, outcomeEventId: outcomeEvent.id,
+                at: state.at,
+            };
         }
-        this.cognitiveCycleAnchors = {};
         const feedbackRealityClass = externalEvidenceSources.includes(String(outcome.evidenceSource ?? '').toLowerCase()) ? 'external-observation' : outcome.worldTransition ? 'simulator' : 'derived';
         this.organismSystems.governance.realityEvidenceLedger.record({ tick: state.tick, realityClass: feedbackRealityClass, claim: `outcome:${trace?.selected?.action ?? 'none'}`, confidence01: clamp(1 - surprise), independenceKey: `${feedbackRealityClass}:${state.tick}`, parentIds: [outcomeEvent.id], at: state.at });
         const p57External = externalEvidenceSources.includes(String(outcome.evidenceSource ?? '').toLowerCase());
@@ -9293,7 +9853,16 @@ export class OrganismCore {
             this.persisted.facets.consciousness.p32 = this.selfSubsystem.p32CausalSelf.snapshot();
             this.selfSubsystem.p31Consciousness.observeOutcome({ action: trace.selected.action, success01: gatedSuccess01, reward01: gatedReward01, surprise01: gatedSurprise01, predictedSameAction: trace.selected.action === state.predictedNextAction, externallyRequested: Boolean(trace.userRequestedAction), learningScale01: learning.learningScale01, identityUpdateScale01: learning.identityUpdateScale01 });
             this.cognitiveRuntime.centralBrain.learnAction(trace.selected.action, gatedNeuralReward01, gatedPredictionError01);
-            this.cognitiveRuntime.globalWorkspace.learnReward(gatedLearningReward01, .02 * learning.learningScale01);
+            // Resolve reward against the exact decision-time workspace coalition. A
+            // later observe() may already have replaced the live coalition by feedback time.
+            this.cognitiveRuntime.globalWorkspace.learnOutcomeForDecision({
+                decisionId: trace.id,
+                outcomeId: feedbackOutcomeId,
+                reward01: gatedLearningReward01,
+                learningRate: .02,
+                learningScale01: learning.learningScale01,
+                at: state.at,
+            });
             const causalMatch01 = clamp(.5 + (clamp(1 - surprise) - .5) * learning.identityUpdateScale01);
             this.cognitiveRuntime.predictiveSelfAgency.learnOutcome(trace.selected.action, gatedLearningReward01, state, Boolean(trace.userRequestedAction), causalMatch01);
             this.persisted.facets.cognition.predictiveSelfAgency = this.cognitiveRuntime.predictiveSelfAgency.snapshot();
@@ -9907,6 +10476,7 @@ export class OrganismCore {
                 const temporalAutonomous = !Boolean(trace.userRequestedAction) || Boolean(trace.autonomousOverride);
                 const temporalResolution = this.cognitiveRuntime.canonicalTemporalCredit.resolveOutcome({
                     decisionId: trace.id,
+                    outcomeId: feedbackOutcomeId,
                     tick: state.tick,
                     reward01: gatedReward01,
                     predictionError01: gatedSurprise01,
@@ -11136,7 +11706,7 @@ export class OrganismCore {
             links: {
                 observationToMemory: Boolean(this.persisted.system.lastEncodedMemoryIds?.length || this.memorySubsystem.events.size() > 0),
                 memoryToWorld: this.organismSystems.memory.memoryWorldCausalBridge.verifiedForTick(state.tick) || this.organismSystems.memory.memoryWorldCausalBridge.verifiedForTick(state.tick + 1),
-                worldToAgency: Boolean(trace?.selected) && Boolean(this.cognitiveCycleAnchors.action || trace?.selected?.action),
+                worldToAgency: Boolean(trace?.selected) && Boolean(feedbackCycleAnchors.action || trace?.selected?.action),
                 agencyToLearning: Boolean(trace?.selected) && Boolean(learningEvent),
                 learningToSelf: Boolean(learningEvent) && Boolean(selfUpdateEvent),
             },
@@ -11153,6 +11723,23 @@ export class OrganismCore {
         this.persisted.facets.learning.verifiedAutonomousLife = this.developmentalNeural.verifiedAutonomousLife.snapshot();
         this.persisted.facets.learning.researchGradeOrganism = this.developmentalNeural.researchGradeOrganism.snapshot();
         this.persisted.facets.learning.operationalLife = this.developmentalNeural.operationalLife.snapshot();
+        // Commit the replay guard only after all feedback projections and learners
+        // have completed. A partial run can therefore be retried instead of being
+        // mistaken for a successfully finalized outcome.
+        this.cognitiveRuntime.cognitiveEventFabric.append({
+            id: feedbackFinalizationEventId,
+            tick: state.tick,
+            stage: 'metacognitive-episode',
+            source: 'core.feedback-finalization',
+            parentIds: [outcomeEvent.id, learningEvent.id, selfUpdateEvent.id],
+            confidence01: clamp(1 - surprise),
+            payload: {
+                decisionId: trace?.id ?? null, decisionTick: trace?.tick ?? null,
+                outcomeTick: state.tick, outcomeId: feedbackOutcomeId,
+                feedbackInputFingerprint, finalized: true,
+            },
+        });
+        this.persisted.system.cognitiveEventFabric = this.cognitiveRuntime.cognitiveEventFabric.snapshot();
         await this.checkpoint(false);
     }
     cameraEvidenceSnapshot() { return this.embodimentSubsystem.cameraEvidence.snapshot(); }
@@ -12438,7 +13025,7 @@ export class OrganismCore {
     async resolveActionToolApproval(requestId:string, approved:boolean) {
         const result=await this.cognitiveRuntime.actionGateway.resolveToolApproval(requestId,approved,'owner');
         if(result.ok && result.request) {
-            this.p34RecordConsent({ action:`tool:${result.request.toolId}`, risk01:.9, actor:'creator', decision:approved?'approved':'declined', reason:`one-shot tool approval ${result.request.id}` });
+            this.p34RecordConsent({ action:`tool:${result.request.toolId}`, risk01:.9, actor:'creator', decision:approved?'approved':'declined', reason:`one-shot tool approval ${result.request.id}`, referenceId:result.request.id });
             await this.checkpoint(true);
         }
         return result;

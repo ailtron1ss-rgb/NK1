@@ -87,9 +87,10 @@ assert.equal((await families.requestToolApproval('http.research.probe.nomega-reg
   opaque.registerTool({
     id: 'fixture.provider.commit',
     capability: 'provider.custom.operation',
-    destructive: false,
+    destructive: true,
     requiresIdempotencyKey: true,
-    projectAllowed: false,
+    projectAllowed: true,
+    verify: async () => ({ verified: false, basis: 'none', confidence01: 0, notes: 'approval-boundary-fixture' }),
     execute: async (input) => {
       executions += 1;
       return { accepted: true, target: String(input.target) };
@@ -147,8 +148,6 @@ assert.equal((await families.requestToolApproval('http.research.probe.nomega-reg
 {
   const cases = [
     { id: 'fixture.vendor.destructive', flags: { destructive: true } },
-    { id: 'fixture.vendor.undo-required', flags: { requiresUndoFirst: true } },
-    { id: 'fixture.vendor.undo-preparation', flags: { undoFirst: { prepare: () => ({}) } } },
   ];
   for (const item of cases) {
     const gateway = new ActionGateway({ live: true });
@@ -193,4 +192,69 @@ assert.equal((await families.requestToolApproval('http.research.probe.nomega-reg
     'the intentionally safe synthesized-speech exception remains approval-free');
 }
 
-console.log('WORKPASS53_ACTION_APPROVAL_BOUNDARY=PASS scenarios=23');
+
+{
+  const idempotentOnly = new ActionGateway({ live: true });
+  idempotentOnly.setExecutionLedgerPersister(async () => {});
+  let executions = 0;
+  idempotentOnly.registerTool({
+    id: 'catalog.update',
+    capability: 'catalog.write',
+    destructive: false,
+    requiresIdempotencyKey: true,
+    execute: async () => { executions += 1; return { updated: true }; },
+  });
+  const descriptor = idempotentOnly.listTools().find(tool => tool.id === 'catalog.update');
+  assert.equal(descriptor.permissionClass, 'none',
+    'durable idempotency is a replay-safety contract, not an approval class');
+  assert.equal(descriptor.requiresApproval, false);
+  const result = await idempotentOnly.executeTool(
+    'catalog.update', { key: 'valid-key' }, 'idempotent update',
+    { idempotencyKey: 'catalog-update-001' },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(executions, 1);
+}
+
+{
+  const undoOnly = new ActionGateway({ live: true });
+  undoOnly.setExecutionLedgerPersister(async () => {});
+  undoOnly.registerTool({
+    id: 'fixture.vendor.undo-required',
+    capability: 'opaque.provider.operation',
+    requiresUndoFirst: true,
+    destructive: false,
+    execute: async () => ({ accepted: true }),
+  });
+  const descriptor = undoOnly.listTools().find(tool => tool.id === 'fixture.vendor.undo-required');
+  assert.equal(descriptor.permissionClass, 'none',
+    'Undo-First is its own recovery contract and must not be silently converted into host approval');
+  assert.equal(descriptor.requiresApproval, false);
+  const result = await undoOnly.executeTool(
+    'fixture.vendor.undo-required', { target: 'resource-7' }, 'missing undo preflight',
+    { idempotencyKey: 'undo-required-001' },
+  );
+  assert.equal(result.outcomeClass, 'undo-plan-required',
+    'the existing Undo-First boundary must remain the governing pre-execution gate');
+}
+
+{
+  const gateway = new ActionGateway({ live: true });
+  gateway.setExecutionLedgerPersister(async () => {});
+  gateway.registerTool({
+    id: 'fixture.vendor.destructive-web',
+    capability: 'opaque.provider.operation',
+    destructive: true,
+    permissionClass: 'web',
+    execute: async () => ({ accepted: true }),
+  });
+  const descriptor = gateway.listTools().find(tool => tool.id === 'fixture.vendor.destructive-web');
+  assert.equal(descriptor.permissionClass, 'web',
+    'an explicit canonical class must still override the destructive fallback');
+  assert.equal(descriptor.requiresApproval, true);
+  const report = gateway.toolGovernanceReport().tools.find(tool => tool.id === 'fixture.vendor.destructive-web');
+  assert.equal(report.permissionClass, 'web');
+  assert.equal(report.required.approval, true);
+}
+
+console.log('WORKPASS53_ACTION_APPROVAL_BOUNDARY=PASS scenarios=29');
