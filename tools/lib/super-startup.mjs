@@ -173,9 +173,12 @@ export function assertTermuxToolchainVersions({
   let python = null;
   if (expectedPythonVersion !== undefined && expectedPythonVersion !== null && String(expectedPythonVersion).trim() !== '') {
     python = parseVersion(pythonVersion, 'Python');
-    const expectedPython = String(expectedPythonVersion).trim().match(/^(\\d+)\\.(\\d+)/);
-    if (!expectedPython || python.major !== Number(expectedPython[1]) || python.minor !== Number(expectedPython[2])) {
-      throw new Error(`Python ${expectedPython?.[1] ?? 'configured' }.${expectedPython?.[2] ?? ''}.x is required by .python-version; found ${pythonVersion}.`);
+    const expectedPython = String(expectedPythonVersion).trim().match(/^(\d+)\.(\d+)/);
+    if (!expectedPython) {
+      throw new Error(`Invalid .python-version pin: ${JSON.stringify(expectedPythonVersion)}`);
+    }
+    if (python.major !== Number(expectedPython[1]) || python.minor !== Number(expectedPython[2])) {
+      throw new Error(`Python ${expectedPython[1]}.${expectedPython[2]}.x is required by .python-version; found ${pythonVersion}.`);
     }
   }
   return { node, npm, python };
