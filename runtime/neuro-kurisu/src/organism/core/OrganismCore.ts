@@ -16,6 +16,7 @@ import { defaultLettaGovernanceAdaptationState, type LettaGovernanceAdaptationSt
 import { ConscioAdaptationFabric, defaultConscioAdaptationState, type ConscioAdaptationState, type ConscioSourceState } from '../integration/conscio/ConscioAdaptationFabric.ts';
 import type { ActionKind, OrganismDecisionTrace, IntentCandidate, OrganismCycleResult, OrganismGoal, OrganismObservation, OrganismState, LearningProvenance, OrganismNeeds, EmbodimentFacet, WorkspaceFrame, ConsolidatedMemory, PredictedActionOutcome, WorldTransitionForOrganism, } from './types.ts';
 import { FileStateStore, type JsonStateStore } from '../persistence/FileStateStore.ts';
+import { createRuntimeCheckpointEnvelope, validateRuntimeCheckpointEnvelope as validateRuntimeCheckpointEnvelopeValue, type AnyRuntimeCheckpointEnvelope, type RuntimeCheckpointEnvelopeValidation, type RuntimeCheckpointOwnerSnapshots } from '../system/RuntimeCheckpointEnvelope.ts';
 import { FileActionExecutionLedgerArchive } from '../persistence/FileActionExecutionLedgerArchive.ts';
 import { RecoveryWatchdog, type RecoveryWatchdogState } from '../persistence/RecoveryWatchdog.ts';
 import { WorldModel, type PredictedOutcome, type InternalWorldState, type WorldModelSnapshot } from '../world/WorldModel.ts';
@@ -653,6 +654,8 @@ export interface OrganismSystemState {
     semanticHoldoutB304?: import('../system/B304SemanticHoldoutLedger.ts').B304SemanticHoldoutState;
     criticalPathVerificationB305?: import('../system/B305CriticalPathVerificationLedger.ts').B305CriticalPathState;
     recoveryWatchdog?: RecoveryWatchdogState;
+    /** One generation-bound snapshot of Runtime-owned durable state. */
+    runtimeCheckpointEnvelope?: AnyRuntimeCheckpointEnvelope;
     b312ExecutiveDecisionHandoff?: import('../system/B312ExecutiveDecisionHandoff.ts').B312DecisionHandoffState;
     b313LongitudinalBehavioralDivergence?: import('../system/B313LongitudinalBehavioralDivergence.ts').B313State;
     b349NeuralDevelopmentalSpine?: import('../system/B349NeuralDevelopmentalSpine.ts').B349State;
@@ -1295,6 +1298,8 @@ export class OrganismCore {
     /** Highest tick already evaluated by the canonical internal cycle verifier. */
     private lastClosedCognitiveCycleTick = -1;
     private persisted: PersistedOrganism = defaultPersisted();
+    /** Runtime supplies snapshots without introducing a Core -> Runtime dependency. */
+    private runtimeCheckpointSnapshotProvider: (() => Promise<RuntimeCheckpointOwnerSnapshots>) | null = null;
     private ready = false;
     /** Serializes Negative Space mutations across durable checkpoints and rollback. */
     private negativeSpaceMutationTail: Promise<void> = Promise.resolve();
@@ -2288,10 +2293,39 @@ export class OrganismCore {
             this.persisted.system.recoveryWatchdog =
                 this.cognitiveRuntime.recoveryWatchdog.checkpointCandidate(watchdogCheckpointAt);
             t = Date.now();
+            const previousRuntimeCheckpointEnvelope = this.persisted.system.runtimeCheckpointEnvelope;
+            let runtimeCheckpointEnvelopeCandidate = false;
             try {
+                if (this.runtimeCheckpointSnapshotProvider) {
+                    let previousGeneration = 0;
+                    if (previousRuntimeCheckpointEnvelope !== undefined) {
+                        const previousValidation = validateRuntimeCheckpointEnvelopeValue(previousRuntimeCheckpointEnvelope);
+                        if (!previousValidation.ok) {
+                            throw new Error(`runtime-checkpoint-existing-envelope-invalid:${previousValidation.reason}`);
+                        }
+                        previousGeneration = previousValidation.envelope.generation;
+                    }
+                    const snapshots = await this.runtimeCheckpointSnapshotProvider();
+                    this.persisted.system.runtimeCheckpointEnvelope = createRuntimeCheckpointEnvelope({
+                        generation: previousGeneration + 1,
+                        checkpointId: randomUUID(),
+                        coreTick: this.persisted.state.tick,
+                        createdAt: Date.now(),
+                        snapshots,
+                    });
+                    runtimeCheckpointEnvelopeCandidate = true;
+                }
                 await this.store.save(this.persisted);
             }
             catch (error) {
+                // The envelope is a candidate until the same canonical Core save succeeds.
+                if (runtimeCheckpointEnvelopeCandidate) {
+                    if (previousRuntimeCheckpointEnvelope === undefined) {
+                        delete this.persisted.system.runtimeCheckpointEnvelope;
+                    } else {
+                        this.persisted.system.runtimeCheckpointEnvelope = previousRuntimeCheckpointEnvelope;
+                    }
+                }
                 // Candidate receipts are not live owner commits until the canonical store accepts them.
                 if (continuityCandidate) {
                     this.persisted.system.persistentContinuityKernel = continuityCandidate.previousKernel;
@@ -2695,9 +2729,33 @@ export class OrganismCore {
     cognitiveBudgetSpend(operation: import('../cognition/CognitiveBudgetManager.ts').CognitiveOperation, cost01?: number, informationGain01 = 0, reason = 'runtime'): ReturnType<CognitiveBudgetManager['spend']> { const result = this.agencySubsystem.budget.spend(operation, cost01, informationGain01, { tick: this.persisted.state.tick, reason }); this.persisted.facets.cognition.budget = this.agencySubsystem.budget.snapshot(); return result; }
     cognitiveBudgetCanSpend(operation: import('../cognition/CognitiveBudgetManager.ts').CognitiveOperation, cost01?: number): boolean { return this.agencySubsystem.budget.canSpend(operation, cost01); }
     cognitiveImmuneSnapshot() { return structuredClone(this.cognitiveRuntime.cognitiveImmune.snapshot()); }
+    setRuntimeCheckpointSnapshotProvider(provider: (() => Promise<RuntimeCheckpointOwnerSnapshots>) | null): void {
+        this.runtimeCheckpointSnapshotProvider = provider;
+    }
     setRuntimeEvidence(snapshot: import('../system/RuntimeEvidenceBus.ts').RuntimeEvidenceSnapshot): void { this.persisted.system.runtimeEvidence = snapshot; }
     setCognitiveEventFabric(snapshot: import('../system/CognitiveEventFabric.ts').CognitiveEventFabricSnapshot): void { this.persisted.system.cognitiveEventFabric = snapshot; }
     setRuntimeCognitiveEventFabric(snapshot: import('../system/CognitiveEventFabric.ts').CognitiveEventFabricSnapshot): void { this.persisted.system.runtimeCognitiveEventFabric = snapshot; }
+    validateRuntimeCheckpointEnvelope(value: unknown): RuntimeCheckpointEnvelopeValidation {
+        return validateRuntimeCheckpointEnvelopeValue(value);
+    }
+    runtimeCheckpointDiagnostics() {
+        const system = this.persisted.system as unknown as Record<string, unknown>;
+        if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) {
+            return { restoreStatus: 'legacy-no-envelope' as const, generation: null, reason: null };
+        }
+        const validation = validateRuntimeCheckpointEnvelopeValue(system.runtimeCheckpointEnvelope);
+        if (!validation.ok) {
+            return { restoreStatus: 'invalid' as const, generation: null, reason: validation.reason };
+        }
+        return {
+            restoreStatus: 'validated' as const,
+            generation: validation.envelope.generation,
+            checkpointId: validation.envelope.checkpointId,
+            manifestHash: validation.envelope.version === 2 ? validation.envelope.manifestHash : null,
+            ownerCount: Object.keys(validation.envelope.ownerHashes).length,
+            reason: null,
+        };
+    }
     setRuntimeCognitiveResourceEconomy(snapshot: import('../system/CognitiveResourceEconomy.ts').CognitiveResourceEconomyState): void { this.persisted.system.runtimeCognitiveResourceEconomy = snapshot; }
     setRuntimeUnifiedCognitiveCycle(snapshot: import('../system/UnifiedCognitiveCycle.ts').UnifiedCognitiveCycleState): void { this.persisted.system.runtimeUnifiedCognitiveCycle = snapshot; }
     cognitiveEventFabricSnapshot() { return structuredClone(this.persisted.system.cognitiveEventFabric); }
