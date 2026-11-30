@@ -198,6 +198,19 @@ test('accepts Termux Node versions at the declared workspace engine floor', () =
   assert.equal(result.node.major, 22);
   assert.equal(result.node.minor, 12);
   assert.equal(result.python, null);
+  const researchEnabled = startupApi.assertTermuxToolchainVersions({
+    nodeVersion: 'v22.12.0',
+    npmVersion: '10.9.2',
+    pythonVersion: 'Python 3.11.8',
+    expectedPythonVersion: '3.11',
+  });
+  assert.equal(researchEnabled.python.minor, 11);
+  assert.throws(() => startupApi.assertTermuxToolchainVersions({
+    nodeVersion: 'v22.12.0',
+    npmVersion: '10.9.2',
+    pythonVersion: 'Python 3.12.0',
+    expectedPythonVersion: '3.11',
+  }), /Python 3\\.11\\.x is required/);
   assert.throws(() => startupApi.assertTermuxToolchainVersions({
     nodeVersion: 'v22.11.0',
     npmVersion: '10.9.2',
