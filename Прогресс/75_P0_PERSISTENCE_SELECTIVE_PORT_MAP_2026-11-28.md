@@ -116,3 +116,10 @@ Published release metadata remains unchanged from 2026-10-19:
 - WorkPass70 Hotfix ZIP: 136,354,713 bytes; GitHub asset digest `9effadfcf0d402b462dd9cf2fd5b5793742039c9260db80578be830952bf52eb`.
 
 Binary ZIP download and re-hash were not available in this run; only the published asset metadata/digests were checked. No Release asset or `main` change is claimed.
+
+
+### Post-merge CI follow-up — 2026-11-30
+
+The first push-triggered attempt of `OmeStro 20 — Constitution Evolution` failed in the unrelated server ratification assertion: `constitution-evolution-server.mjs:101` expected HTTP 403 but observed HTTP 409 (`ActionGateway did not create a ratification ticket`). Runtime typecheck, app typecheck and the preceding constitutional tests had passed. The same workflow had passed on the PR head before merge.
+
+The failed job was rerun without changing source; attempt 2 succeeded. Final merge-commit push result: **36/36 workflows successful, 0 failed, 0 running**. Focused checkpoint integration on merge SHA also succeeded. The transient first-attempt failure is retained here rather than silently omitted.
