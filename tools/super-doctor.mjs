@@ -5,6 +5,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { matchesNodePin, versionAtLeast, MIN_NPM_VERSION } from './runtime-pin.mjs';
+import { isTermuxEnvironment, researchBridgeEnabled } from './lib/super-startup.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out=[]; const ok=(name,pass,detail='')=>out.push({name,pass,detail});
 function ver(bin,args=['--version']){try{return execFileSync(bin,args,{encoding:'utf8'}).trim()}catch{return null}}
@@ -17,12 +18,20 @@ function shipped(rel){
     return existsSync(path.join(root,rel));
   }
 }
-const node=ver(process.execPath); const npm=ver('npm'); const py=ver('python3');
+const node=ver(process.execPath); const npm=ver('npm');
+const termux=isTermuxEnvironment();
+const runResearch=researchBridgeEnabled();
+const py=runResearch ? ver('python3') : null;
 let nodePin = '';
 try { nodePin = readFileSync(path.join(root, '.nvmrc'), 'utf8').trim(); } catch { /* report the missing pin below */ }
-ok('node', !!nodePin && matchesNodePin(nodePin, node), `${node||'missing'} expected_pin=${nodePin||'missing .nvmrc'}`);
+const nodeOk = termux
+  ? versionAtLeast(node, '22.12.0')
+  : !!nodePin && matchesNodePin(nodePin, node);
+ok('node', nodeOk, termux
+  ? `${node||'missing'} required>=22.12.0 (workspace engine floor)`
+  : `${node||'missing'} expected_pin=${nodePin||'missing .nvmrc'}`);
 ok('npm', versionAtLeast(npm, MIN_NPM_VERSION), `${npm||'missing'} required>=${MIN_NPM_VERSION}`);
-ok('python', !!py, py||'missing');
+ok('python', !runResearch || !!py, runResearch ? (py||'missing') : 'skipped: research bridge disabled by mobile profile');
 ok('runtime-package', existsSync(path.join(root,'runtime/neuro-kurisu/package.json')));
 ok('app-lock', existsSync(path.join(root,'app/package-lock.json')));
 ok('no-shipped-node_modules', !shipped('app/node_modules') && !shipped('runtime/neuro-kurisu/node_modules'));
