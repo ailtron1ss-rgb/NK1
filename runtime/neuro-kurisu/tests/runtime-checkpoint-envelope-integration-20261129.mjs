@@ -529,8 +529,10 @@ test('accepted CognitiveHealth observations commit to the canonical Runtime enve
   });
   try {
     await runtime.init();
+    await runtime.step('cognitive-health-persist-seed', { deliberate: false, spontaneous: true });
+    const coreTick = runtime.core.snapshot().state.tick;
     const previousGeneration = runtime.runtimeCheckpointDiagnostics().generation;
-    const inspected = await runtime.inspectCognitiveHealth({ tick: 1 });
+    const inspected = await runtime.inspectCognitiveHealth({ tick: coreTick });
     assert.equal(inspected.observationAccepted, true);
 
     const persisted = JSON.parse(await readFile(stateFile, 'utf8'));
@@ -584,13 +586,15 @@ test('failed canonical CognitiveHealth commit rolls back the owner and does not 
   });
   try {
     await runtime.init();
+    await runtime.step('cognitive-health-rollback-seed', { deliberate: false, spontaneous: true });
+    const coreTick = runtime.core.snapshot().state.tick;
     const previousOwner = cognitiveHealthSystem.snapshot();
     const previousEnvelope = structuredClone(persisted.system.runtimeCheckpointEnvelope);
     const previousSidecarWrites = sidecarWrites;
     rejectWrites = true;
 
     await assert.rejects(
-      runtime.inspectCognitiveHealth({ tick: 1 }),
+      runtime.inspectCognitiveHealth({ tick: coreTick }),
       /injected-cognitive-health-core-save-failure/,
     );
 
