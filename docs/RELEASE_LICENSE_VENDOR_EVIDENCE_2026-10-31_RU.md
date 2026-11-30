@@ -91,3 +91,10 @@
 - Root project получил `NOASSERTION` (корневой LICENSE отсутствует); runtime получил `LicenseRef-NK1-Private-All-Rights-Reserved` как внутреннее обозначение текущего private notice.
 - `NOASSERTION` означает отсутствие подтверждённого утверждения о лицензии, а `LicenseRef-NK1-Private-All-Rights-Reserved` обозначает локальный proprietary notice. Ни одно из этих значений не разрешает распространение.
 - Все записи остаются `pending`; `redistributionApproved=false`; `reviewerType`, `reviewer` и `reviewedAt` не заполнены. Это evidence-only инвентаризация, не human approval.
+
+
+## Подтверждение правообладателя — 2026-11-30
+
+Владелец подключённого GitHub-репозитория `ailtron1ss-rgb/NK1` подтвердил в разговоре 2026-11-30, что NK1 и собственный Runtime являются его проектом, и дал согласие на публичное распространение собственного исходного кода и Runtime. На этом основании в `contracts/RELEASE_LICENSE_REVIEW.json` утверждены только `rootProject` и `runtimeProject` под внутренним обозначением `LicenseRef-NK1-Private-All-Rights-Reserved`: распространение исходного пакета разрешено владельцем, но это **не** открытая лицензия и не передача прав на производные работы.
+
+Это подтверждение **не** распространяется автоматически на сторонние npm-зависимости, восемь вложенных исходных архивов, vendor-код, skill-каталоги и чужие LICENSE/NOTICE. Их записи остаются `pending`; глобальная готовность релиза не утверждается до отдельной проверки этих материалов.
