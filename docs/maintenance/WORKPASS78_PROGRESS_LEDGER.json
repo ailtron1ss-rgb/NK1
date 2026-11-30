@@ -1,0 +1,78 @@
+{
+  "schema": "neurocore-progress-ledger/v1",
+  "pass": "WORKPASS78",
+  "date": "2026-11-30",
+  "repository": "ailtron1ss-rgb/NK1",
+  "baseBranch": "workpass70-source",
+  "baseCommit": "9f609c8523dc87497c3729befd85b100c71bcc2d",
+  "baseTree": "9ef11997e1da30a7dc8f77c855011516601244d1",
+  "workingBranch": "workpass78-shutdown-durability-2026-11-30",
+  "inventory": {
+    "source": "GitHub recursive Git tree",
+    "complete": true,
+    "truncated": false,
+    "blobFiles": 10827,
+    "directories": 924,
+    "nodes": 11751,
+    "trackedBlobBytes": 294041250,
+    "pathAndSizeCoveragePercent": 100,
+    "contentReadCoveragePercent": null,
+    "contentReadCoverageNote": "A full source checkout is not available in this session; Git tree metadata is not counted as manual file reading or a full SHA-256 content scan."
+  },
+  "focusedReview": {
+    "files": 5,
+    "totalLines": 6931,
+    "reviewedLines": 731,
+    "reviewedLineCoveragePercent": 10.5,
+    "completeFiles": [
+      "runtime/neuro-kurisu/tests/runtime-stop-durability-20261127.mjs",
+      "runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs",
+      "runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs"
+    ],
+    "partialFiles": [
+      {
+        "path": "runtime/neuro-kurisu/src/server/server.mjs",
+        "totalLines": 3010,
+        "reviewedRanges": [
+          "imports 1-20",
+          "shutdown/startup failure boundary 2971-3010"
+        ]
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts",
+        "totalLines": 3586,
+        "reviewedRanges": [
+          "init context 649-759",
+          "stop durability implementation 2921-3145"
+        ]
+      }
+    ]
+  },
+  "shutdownSlice": {
+    "implementationPercent": 100,
+    "newRegressionCoveragePercent": 100,
+    "githubCiStatus": "PENDING",
+    "prStatus": "NOT_OPENED",
+    "scope": "await ordered shutdown stages; preserve flush sidecars; await runtime.stop; retain lock through stop; surface failures; force exit with nonzero code after 30s",
+    "acceptanceCriteria": [
+      "temporal session close attempted before flush when runtime is ready",
+      "runtime.flush awaited",
+      "runtime.stop awaited",
+      "lock release occurs only after runtime.stop settles",
+      "failures do not skip later cleanup stages",
+      "server exits nonzero when any shutdown stage fails",
+      "CI validates regression and produces full branch ZIP with SHA-256"
+    ]
+  },
+  "projectReadiness": {
+    "overallPercent": null,
+    "reason": "No defensible whole-project denominator for manual behavior review or end-to-end operational acceptance has been established yet.",
+    "knownBlockers": [
+      "Full tracked branch checkout and local full-tree SHA-256 inventory not yet hydrated into this runtime",
+      "GitHub CI has not run for this PR",
+      "Persistence-envelope foundation in base commit is diagnostic/codec-only; durable checkpoint write/restore integration remains separate P0 work",
+      "Whole-project behavior and device/browser acceptance remain unverified"
+    ]
+  },
+  "lastUpdated": "2026-11-30"
+}
