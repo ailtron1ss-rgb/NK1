@@ -23,6 +23,7 @@ import { defaultIdentityTrajectory } from '../cognition/evolution/IdentityTrajec
 import { defaultNarrative } from '../cognition/evolution/AutobiographicalNarrative.ts';
 import { OperationalLifeEngine, defaultOperationalLife } from '../learning/OperationalLifeEngine.ts';
 import { RELEASE_CONTRACT } from '../system/ReleaseContract.ts';
+import { validateRuntimeCheckpointEnvelope, type AnyRuntimeCheckpointEnvelope } from '../system/RuntimeCheckpointEnvelope.ts';
 import { SemanticMemoryGraph } from '../memory/SemanticMemoryGraph.ts';
 import { defaultCognitiveField } from '../cognition/CognitiveField.ts';
 import { defaultContradictionReservoir } from '../cognition/ContradictionReservoir.ts';
@@ -202,6 +203,7 @@ export interface PersistedShapeCurrent {
     advancedProjectionScheduleMetrics?: any;
     temporalResolution?: import('../core/TemporalResolutionGovernor.ts').TemporalResolutionState;
     recoveryWatchdog?: import('./RecoveryWatchdog.ts').RecoveryWatchdogState;
+    runtimeCheckpointEnvelope?: AnyRuntimeCheckpointEnvelope;
     revisionGraph?: any;
     revisionTokens?: any;
     runtimeEvidence?: any;
@@ -494,6 +496,14 @@ export function migratePersistedOrganism(input: unknown): PersistedShapeCurrent 
   if (!input || typeof input !== 'object') throw new Error('Persisted organism state must be an object');
   const raw = input as Raw;
   const source = Number(raw.schemaVersion ?? raw.state?.version ?? 1);
+  let runtimeCheckpointEnvelope: AnyRuntimeCheckpointEnvelope | undefined;
+  if (raw.system?.runtimeCheckpointEnvelope !== undefined) {
+    const envelopeValidation = validateRuntimeCheckpointEnvelope(raw.system.runtimeCheckpointEnvelope);
+    if (!envelopeValidation.ok) {
+      throw new Error(`persisted-runtime-checkpoint-envelope-invalid:${envelopeValidation.reason}`);
+    }
+    runtimeCheckpointEnvelope = envelopeValidation.envelope;
+  }
   if (!Number.isFinite(source) || source < 1 || source > ORGANISM_STATE_SCHEMA) throw new Error(`Unsupported organism state schema: ${source}`);
 
   const memory = mergeFacet(defaultMemoryFacet(), raw.facets?.memory, raw.p1);
@@ -1214,6 +1224,7 @@ export function migratePersistedOrganism(input: unknown): PersistedShapeCurrent 
       advancedProjectionScheduleMetrics: raw.system?.advancedProjectionScheduleMetrics,
       temporalResolution: raw.system?.temporalResolution,
       recoveryWatchdog: raw.system?.recoveryWatchdog,
+      runtimeCheckpointEnvelope,
       revisionGraph: raw.system?.revisionGraph,
       revisionTokens: raw.system?.revisionTokens,
       runtimeEvidence: raw.system?.runtimeEvidence,
