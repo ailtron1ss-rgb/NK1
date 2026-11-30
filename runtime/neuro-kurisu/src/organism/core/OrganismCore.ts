@@ -1300,6 +1300,8 @@ export class OrganismCore {
     private persisted: PersistedOrganism = defaultPersisted();
     /** Runtime supplies snapshots without introducing a Core -> Runtime dependency. */
     private runtimeCheckpointSnapshotProvider: (() => Promise<RuntimeCheckpointOwnerSnapshots>) | null = null;
+    /** Excludes Runtime mutation batches from an in-flight canonical checkpoint snapshot. */
+    private persistenceBoundaryTail: Promise<void> = Promise.resolve();
     private ready = false;
     /** Serializes Negative Space mutations across durable checkpoints and rollback. */
     private negativeSpaceMutationTail: Promise<void> = Promise.resolve();
@@ -1942,10 +1944,25 @@ export class OrganismCore {
         this.persistence.capabilityRefreshedAt = Date.now();
         await this.checkpoint(true);
     }
+    private async withPersistenceBoundary<T>(work: () => Promise<T> | T): Promise<T> {
+        const previous = this.persistenceBoundaryTail;
+        let release!: () => void;
+        const hold = new Promise<void>(resolve => { release = resolve; });
+        this.persistenceBoundaryTail = previous.then(() => hold, () => hold);
+        await previous.catch(() => undefined);
+        try {
+            return await work();
+        }
+        finally {
+            release();
+        }
+    }
     async beginBatch(): Promise<void> {
-        if (this.persistence.persistenceDepth === 0)
-            this.persistence.persistenceBatchMarked = false;
-        this.persistence.persistenceDepth += 1;
+        await this.withPersistenceBoundary(() => {
+            if (this.persistence.persistenceDepth === 0)
+                this.persistence.persistenceBatchMarked = false;
+            this.persistence.persistenceDepth += 1;
+        });
     }
     private markPersistenceDirty(): void {
         this.persistence.persistenceDirty = true;
@@ -1965,22 +1982,26 @@ export class OrganismCore {
         this.persistence.persistenceDirtyBatchCount += 1;
     }
     async endBatch(): Promise<void> {
-        if (this.persistence.persistenceDepth === 0)
-            return;
-        this.persistence.persistenceDepth -= 1;
-        if (this.persistence.persistenceDepth === 0 && this.persistence.persistenceDirty) {
-            if (this.shouldCheckpoint(false) || this.persistence.dirtyCycles >= this.effectiveCheckpointDirtyCycles()) {
-                // A batch boundary is a durability opportunity, not automatically a full-projection demand.
-                // Let the persistence governor decide the projection depth; explicit flush/emergency paths
-                // still call checkpoint(true) and therefore remain fully durable.
-                await this.checkpoint(false);
+        let checkpointNeeded = false;
+        await this.withPersistenceBoundary(() => {
+            if (this.persistence.persistenceDepth === 0)
+                return;
+            this.persistence.persistenceDepth -= 1;
+            if (this.persistence.persistenceDepth === 0 && this.persistence.persistenceDirty) {
+                if (this.shouldCheckpoint(false) || this.persistence.dirtyCycles >= this.effectiveCheckpointDirtyCycles()) {
+                    // Release the boundary before entering checkpoint() so the checkpoint can
+                    // acquire the same gate without deadlocking its own batch completion.
+                    checkpointNeeded = true;
+                }
+                else {
+                    this.persistence.persistenceBatchMarked = false;
+                }
             }
-            else {
+            if (this.persistence.persistenceDepth === 0)
                 this.persistence.persistenceBatchMarked = false;
-            }
-        }
-        if (this.persistence.persistenceDepth === 0)
-            this.persistence.persistenceBatchMarked = false;
+        });
+        if (checkpointNeeded)
+            await this.checkpoint(false);
     }
     private ingestCompatibilityMemory(row: import('../memory/MultiTimescaleMemory.ts').MemoryRecord | null | undefined) {
         if (!row)
@@ -2141,6 +2162,9 @@ export class OrganismCore {
     }
     checkpointProfile() { return this.lastCheckpointProfile ? { ...this.lastCheckpointProfile } : null; }
     private async checkpoint(force = false): Promise<void> {
+        return this.withPersistenceBoundary(() => this.checkpointExclusive(force));
+    }
+    private async checkpointExclusive(force = false): Promise<void> {
         if (this.persistence.persistenceDepth > 0) {
             this.persistence.persistenceDirty = true;
             return;
