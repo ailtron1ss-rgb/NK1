@@ -124,9 +124,22 @@ export function createShutdownRunner({
 
     let exitCode = 1;
     try {
-      // Start closing the listener before durability work so no new request is
-      // admitted while the final checkpoint is being written.
-      const drain = drainHttpServer(httpServer, { graceMs: httpGraceMs, timers });
+      // Stop admitting requests and let already-admitted handlers settle
+      // before closing the temporal session or persisting the final state.
+      let drainResult = { drained: true, forced: false };
+      let drainFailed = false;
+      try {
+        drainResult = await drainHttpServer(httpServer, { graceMs: httpGraceMs, timers });
+      } catch (error) {
+        drainFailed = true;
+        logger.error("[shutdown] HTTP drain failed:", error?.stack || error);
+      }
+      if (drainResult.forced) {
+        logger.error(
+          `[shutdown] destroyed HTTP connections that outlived the ${httpGraceMs}ms grace period`,
+        );
+      }
+
       const result = await finalizeRuntimeShutdown({
         runtime,
         lock,
@@ -138,14 +151,8 @@ export function createShutdownRunner({
           failure.error?.stack || failure.error,
         );
       }
-      exitCode = result.ok ? 0 : 1;
+      exitCode = result.ok && !drainFailed ? 0 : 1;
 
-      const { forced } = await drain;
-      if (forced) {
-        logger.error(
-          `[shutdown] destroyed HTTP connections that outlived the ${httpGraceMs}ms grace period`,
-        );
-      }
     } catch (error) {
       logger.error("[shutdown] coordinator failed:", error?.stack || error);
     } finally {
