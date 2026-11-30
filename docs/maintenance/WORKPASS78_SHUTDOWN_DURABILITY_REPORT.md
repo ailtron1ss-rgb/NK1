@@ -57,6 +57,30 @@ The full SHA-256 inventory is byte validation, not manual review. Large source f
 
 Next work is the actual persistence checkpoint integration, not cosmetic compression: map canonical state owners and commit/restore points; integrate `RuntimeCheckpointEnvelope` with atomic durable writes, journal cursor and recovery; preserve legacy v1 reads; add tamper, partial-write, crash and restart tests; prove deterministic next-step continuation. Full source manual review and target-device/browser acceptance remain open. No whole-project readiness percentage is claimed because a defensible behavioral denominator has not yet been established.
 
+## Follow-up pass — bounded shutdown and fatal-error durability
+
+The first implementation still had three defects on the same boundary:
+
+1. `await serverClosed` was unbounded. `server.close()` resolves only after every socket closes, so a keep-alive client (or a socket that became idle after its response finished) could hold the callback past the 30-second deadline. The process then exited with code 1 even though durability had succeeded, reporting a durable shutdown as a failure.
+2. A repeated SIGINT/SIGTERM was ignored because `shuttingDown` returned early, so an operator could not abort a wedged shutdown.
+3. There was no `uncaughtException`/`unhandledRejection` path: a fatal runtime error terminated the process without running the durability boundary at all.
+
+Changes:
+
+- `drainHttpServer()` closes the listener, sweeps idle keep-alive sockets until none remain, and destroys whatever is still open after the grace window (default 3 s). It returns `{ drained, forced }` and is bounded independently of the absolute 30 s deadline.
+- `createShutdownRunner()` is the single idempotent shutdown entry point. The first call closes the listener before durability work starts, runs `finalizeRuntimeShutdown()`, waits for the bounded drain, and exits 0 only when every durability stage succeeded and no fatal status was already set. A repeated call exits immediately with 130/143; the force-exit deadline still exits 1.
+- `server.mjs` now wires the runner for SIGINT, SIGTERM, `uncaughtException` and `unhandledRejection`. The startup-failure path uses the same runner, so a partially initialized runtime is still flushed and the lock is still released.
+
+Validation in this environment:
+
+- `node --experimental-strip-types tests/server-shutdown-coordinator.mjs` → PASS (4 original plus 8 new behavioral cases against a real `node:http` server).
+- `node scripts/typecheck-runtime.mjs` → `TYPECHECK=DEGRADED` (syntax-only; the TypeScript compiler is not installed locally). `npx -p typescript@5.9.3 tsc -p tsconfig.clean.json --noEmit` → PASS.
+- `node --experimental-strip-types tests/server-smoke.mjs` → `SERVER_SMOKE=PASS`.
+- Manual SIGTERM against the real server process: exit code 0 in 344 ms.
+- GitHub Actions for this follow-up head commit: pending at the time of writing; earlier head ran 21/21 successful workflows.
+
+Still not verified: browser/Live2D E2E, real Android/Termux audio, long soak, production build with database migration.
+
 ## Change boundaries
 
 No release version, schema, dependency or lockfile changes. No source files were deleted. PR #1244 remains Draft and has not been merged.

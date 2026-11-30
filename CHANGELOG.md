@@ -1,3 +1,10 @@
+## [NK1][Shutdown] Bound the HTTP drain and run durability on fatal errors (2026-11-30)
+
+- Replace the unbounded `server.close()` wait with a bounded drain: idle keep-alive sockets are swept while in-flight requests finish, and anything still open is destroyed after the grace window. A connected client can no longer turn a completed durable shutdown into a timeout exit code.
+- Add an idempotent shutdown runner. A repeated SIGINT/SIGTERM now forces an immediate exit (130/143), and a fatal `uncaughtException`/`unhandledRejection` runs the same durability boundary before exiting non-zero.
+- Exit 0 only when every durability stage succeeded and no fatal status was already recorded.
+- Add behavioral regressions against a real `node:http` server for in-flight, hung, idle keep-alive and never-started listeners, plus runner ordering, failure and deadline cases.
+
 ## [NK1][Memory] Add reproducible bilingual external-holdout generator (2026-11-23)
 
 - Port the Wikipedia EN/RU holdout builder and expose it through `npm run build:memory:bilingual-holdout`.

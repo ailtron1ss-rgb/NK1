@@ -17,7 +17,7 @@ import { createSkillPromotionApprovalPayload, createSkillRollbackApprovalPayload
 import { ProcessLock } from '../organism/persistence/ProcessLock.ts';
 import { FileStateStore } from '../organism/persistence/FileStateStore.ts';
 import { idempotencyPreflightHttpStatus } from './idempotency-response.mjs';
-import { finalizeRuntimeShutdown } from './shutdown-coordinator.mjs';
+import { createShutdownRunner } from './shutdown-coordinator.mjs';
 import { hexisEvidenceHttpStatus } from './hexis-evidence-http-status.mjs';
 import { LocalLanguageBackendPolicy } from './local-language-backend-policy.mjs';
 import { RELEASE_CONTRACT } from '../organism/system/ReleaseContract.ts';
@@ -2968,35 +2968,23 @@ server.requestTimeout = REQUEST_TIMEOUT_MS;
 server.headersTimeout = Math.max(REQUEST_TIMEOUT_MS + 5000, 50000);
 server.keepAliveTimeout = 5000;
 server.listen(PORT, HOST, () => console.log(`[Neuro-Kurisu Evolution] http://${HOST}:${PORT}`));
-let shuttingDown = false;
-async function shutdown() {
-    if (shuttingDown)
-        return;
-    shuttingDown = true;
-    const forceExit = setTimeout(() => {
-        console.error('[Neuro-Kurisu Evolution] graceful shutdown timed out');
-        process.exit(1);
-    }, 30000);
-    forceExit.unref();
-
-    // Stop accepting new requests while runtime durability work is in progress.
-    const serverClosed = new Promise(resolve => server.close(resolve));
-    const result = await finalizeRuntimeShutdown({ runtime, lock, runtimeReady });
-    for (const failure of result.failures) {
-        console.error(
-            `[Neuro-Kurisu Evolution] shutdown stage ${failure.stage} failed:`,
-            failure.error?.stack || failure.error,
-        );
-    }
-    if (!result.ok)
-        process.exitCode = 1;
-
-    await serverClosed;
-    clearTimeout(forceExit);
-    process.exit(process.exitCode ?? 0);
-}
-process.on('SIGINT', () => void shutdown());
-process.on('SIGTERM', () => void shutdown());
+const shutdownRunner = createShutdownRunner({
+    runtime,
+    lock,
+    httpServer: server,
+    getRuntimeReady: () => runtimeReady,
+    getExitCode: () => process.exitCode ?? 0,
+    exitProcess: code => process.exit(code),
+});
+const handleFatalError = (label, error) => {
+    console.error(`[Neuro-Kurisu Evolution] ${label}:`, error?.stack || error);
+    process.exitCode = 1;
+    void shutdownRunner.shutdown(label);
+};
+process.on('SIGINT', () => void shutdownRunner.shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdownRunner.shutdown('SIGTERM'));
+process.on('uncaughtException', error => handleFatalError('uncaught exception', error));
+process.on('unhandledRejection', reason => handleFatalError('unhandled rejection', reason));
 try {
     await runtime.init();
     await runtime.core.p40ConfigureModelBackend('llama.cpp', LLAMA_CPP_PROVIDER.configured());
@@ -3005,5 +2993,5 @@ try {
 catch (error) {
     console.error('[Neuro-Kurisu Evolution] runtime init failed:', error?.stack || error);
     process.exitCode = 1;
-    await shutdown();
+    await shutdownRunner.shutdown('startup-failure');
 }

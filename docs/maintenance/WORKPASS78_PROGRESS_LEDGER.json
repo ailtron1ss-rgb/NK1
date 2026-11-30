@@ -162,5 +162,38 @@
     ],
     "runtimeFilesChanged": false,
     "reason": "Unsafe to integrate envelope before startup ordering, sidecar write-through consistency, strict durability and journal replay protocol are resolved."
+  },
+  "followUpPass": {
+    "date": "2026-11-30",
+    "scope": "bounded HTTP drain, repeated-signal force exit, fatal-error durability",
+    "confirmedDefects": [
+      "unbounded server.close() wait could exit 1 after a durable shutdown when a keep-alive client stayed connected",
+      "repeated SIGINT/SIGTERM was ignored instead of forcing an exit",
+      "no uncaughtException/unhandledRejection durability path"
+    ],
+    "filesChanged": [
+      "runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs",
+      "runtime/neuro-kurisu/src/server/server.mjs",
+      "runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs",
+      "docs/maintenance/WORKPASS78_SHUTDOWN_DURABILITY_REPORT.md"
+    ],
+    "localValidation": {
+      "shutdownCoordinatorRegression": "PASS",
+      "typecheck": "PASS via npx typescript@5.9.3; repo-local script reported DEGRADED syntax-only because tsc is not installed",
+      "serverSmoke": "PASS",
+      "manualSigterm": {
+        "exitCode": 0,
+        "elapsedMs": 344
+      }
+    },
+    "githubActions": {
+      "status": "PENDING_AFTER_PUSH"
+    },
+    "notVerified": [
+      "browser/Live2D E2E",
+      "Android/Termux audio",
+      "long soak",
+      "production build with database migration"
+    ]
   }
 }
