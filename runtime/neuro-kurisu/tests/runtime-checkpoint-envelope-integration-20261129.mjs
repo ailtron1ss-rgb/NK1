@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { inflateRawSync } from 'node:zlib';
+import { createRuntimeCheckpointEnvelope } from '../src/organism/system/RuntimeCheckpointEnvelope.ts';
 import { OrganismRuntime } from '../src/organism/core/OrganismRuntime.ts';
 import { migratePersistedOrganism } from '../src/organism/persistence/StateMigrations.ts';
 
@@ -138,5 +139,93 @@ test('a failed canonical Core save rolls back the candidate envelope generation'
     rejectWrites = false;
     if (runtime) await runtime.stop().catch(() => {});
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test('hash-valid checkpoints are rejected when owner restore silently normalizes or drops data', async () => {
+  const seedDirectory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-readback-seed-'));
+  const seedStateFile = path.join(seedDirectory, 'organism.json');
+  const seedRuntime = new OrganismRuntime({
+    stateFile: seedStateFile,
+    autoRun: false,
+    enableLanguage: false,
+    intervalMs: 5_000,
+  });
+  let baseline;
+  try {
+    await seedRuntime.init();
+    await seedRuntime.flush();
+    baseline = JSON.parse(await readFile(seedStateFile, 'utf8'));
+  } finally {
+    await seedRuntime.stop().catch(() => {});
+    await rm(seedDirectory, { recursive: true, force: true });
+  }
+
+  const ownerCases = [
+    ['world', snapshots => {
+      snapshots.world.snapshot.energy = snapshots.world.snapshot.energy === 0.125 ? 0.875 : 0.125;
+      snapshots.world.transitions = [{}];
+    }],
+    ['openLoop', snapshots => {
+      snapshots.openLoop.sequence += 1;
+      snapshots.openLoop.records = [{}];
+    }],
+    ['cognitiveSpine', snapshots => {
+      snapshots.cognitiveSpine.runs.research += 7;
+      snapshots.cognitiveSpine.runs.shadow = 'not-a-counter';
+    }],
+    ['riskAwareRecovery', snapshots => {
+      snapshots.riskAwareRecovery.decisions += 1;
+      snapshots.riskAwareRecovery.meanRisk01 = 'not-a-metric';
+    }],
+  ];
+
+  for (const [owner, corrupt] of ownerCases) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), `nk1-runtime-checkpoint-readback-${owner}-`));
+    const stateFile = path.join(directory, 'organism.json');
+    let runtime;
+    try {
+      const persisted = structuredClone(baseline);
+      const saved = persisted.system?.runtimeCheckpointEnvelope;
+      assert.ok(saved, 'seed runtime must produce a canonical checkpoint envelope');
+      const decode = name => JSON.parse(
+        inflateRawSync(Buffer.from(saved.owners[name].payloadBase64, 'base64')).toString('utf8'),
+      );
+      const snapshots = {
+        world: decode('world'),
+        openLoop: decode('openLoop'),
+        cognitiveSpine: decode('cognitiveSpine'),
+        riskAwareRecovery: decode('riskAwareRecovery'),
+        cognitiveHealth: decode('cognitiveHealth'),
+        journalOffset: structuredClone(saved.journalOffset),
+      };
+      corrupt(snapshots);
+
+      // Re-encode through the production factory so hashes and the manifest are
+      // valid. Only the owner-specific semantic shape is intentionally malformed.
+      persisted.system.runtimeCheckpointEnvelope = createRuntimeCheckpointEnvelope({
+        generation: saved.generation + 1,
+        checkpointId: `pass11-${owner}-${Date.now()}-restore-readback`,
+        coreTick: saved.coreTick,
+        createdAt: Date.now(),
+        snapshots,
+      });
+      await writeFile(stateFile, JSON.stringify(persisted), 'utf8');
+
+      runtime = new OrganismRuntime({
+        stateFile,
+        autoRun: false,
+        enableLanguage: false,
+        intervalMs: 5_000,
+      });
+      await assert.rejects(
+        runtime.init(),
+        new RegExp(`runtime-checkpoint-owner-restore-readback-mismatch:${owner}`),
+      );
+    } finally {
+      if (runtime) await runtime.stop().catch(() => {});
+      await rm(directory, { recursive: true, force: true });
+    }
   }
 });
