@@ -2736,7 +2736,15 @@ export class OrganismCore {
     setCognitiveEventFabric(snapshot: import('../system/CognitiveEventFabric.ts').CognitiveEventFabricSnapshot): void { this.persisted.system.cognitiveEventFabric = snapshot; }
     setRuntimeCognitiveEventFabric(snapshot: import('../system/CognitiveEventFabric.ts').CognitiveEventFabricSnapshot): void { this.persisted.system.runtimeCognitiveEventFabric = snapshot; }
     validateRuntimeCheckpointEnvelope(value: unknown): RuntimeCheckpointEnvelopeValidation {
-        return validateRuntimeCheckpointEnvelopeValue(value);
+        const validation = validateRuntimeCheckpointEnvelopeValue(value);
+        if (!validation.ok) return validation;
+        // The envelope is authoritative only for the Core generation that stores it.
+        // A newer Core tick than the canonical state would replay a checkpoint from
+        // the future over an older canonical snapshot.
+        if (validation.envelope.coreTick > this.persisted.state.tick) {
+            return { ok: false, reason: 'envelope-core-tick-ahead-of-canonical-state' };
+        }
+        return validation;
     }
     runtimeCheckpointDiagnostics() {
         const system = this.persisted.system as unknown as Record<string, unknown>;

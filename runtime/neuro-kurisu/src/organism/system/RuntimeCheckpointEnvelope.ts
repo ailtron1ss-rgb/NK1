@@ -164,6 +164,30 @@ function validOwnerSnapshot(name:RuntimeCheckpointOwnerName,value:unknown,worldT
   if(name==='riskAwareRecovery')return ownData(value,'version')===1&&safeCounter(ownData(value,'tick'))&&safeCounter(ownData(value,'decisions'));
   return false;
 }
+/**
+ * A checkpoint is one Core generation: no owner may carry state produced after the
+ * Core tick that stores it. Owners may lag (a scheduler or world tick can be older),
+ * but a newer owner tick means the payload was captured after the Core snapshot and
+ * restoring it would inject future state into an earlier generation.
+ */
+function ownerTickAheadOfCore(name:RuntimeCheckpointOwnerName,value:unknown,coreTick:number):boolean {
+  // Shape validity is enforced by validOwnerSnapshot; a non-record cannot carry a tick.
+  if(!isPlainRecord(value))return false;
+  if(name==='world'){
+    const snapshot=ownData(value,'snapshot');
+    const tick=isPlainRecord(snapshot)?ownData(snapshot,'tick'):undefined;
+    return safeCounter(tick)&&tick>coreTick;
+  }
+  if(name==='cognitiveSpine'){
+    const lastTick=ownData(value,'lastTick');
+    return safeCounter(lastTick)&&lastTick>coreTick;
+  }
+  if(name==='riskAwareRecovery'){
+    const tick=ownData(value,'tick');
+    return safeCounter(tick)&&tick>coreTick;
+  }
+  return false;
+}
 export function createRuntimeCheckpointEnvelope(input:RuntimeCheckpointEnvelopeInput):RuntimeCheckpointEnvelope {
   if(!safeCounter(input.generation)||input.generation<1||typeof input.checkpointId!=='string'||input.checkpointId.trim().length<16||
      !safeCounter(input.coreTick)||!safeCounter(input.createdAt)||!validJournalOffset(input.snapshots?.journalOffset))
@@ -245,6 +269,7 @@ export function validateRuntimeCheckpointEnvelope(value:unknown):RuntimeCheckpoi
     const decoded=decodeOwner(ownData(ownerValues,name),ownData(ownerHashValues,name));
     if(!decoded.ok)return {ok:false,reason:name+':'+decoded.reason};
     if(!validOwnerSnapshot(name,decoded.snapshot,worldTick))return {ok:false,reason:name+':owner-snapshot-invalid'};
+    if(ownerTickAheadOfCore(name,decoded.snapshot,coreTick as number))return {ok:false,reason:name+':owner-tick-ahead-of-core'};
     (snapshots as any)[name]=decoded.snapshot;payloadBytes+=decoded.rawBytes;compressedBytes+=decoded.compressedBytes;
   }
   if(payloadBytes!==declaredPayloadBytes||compressedBytes!==declaredCompressedBytes)

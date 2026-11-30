@@ -317,3 +317,128 @@ test('production checkpoints reject a journal cursor without a directory fsync r
   }
 });
 
+
+test('a checkpoint cannot encode owner state from a later generation than its Core tick', async () => {
+  const seedDirectory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-generation-seed-'));
+  const seedStateFile = path.join(seedDirectory, 'organism.json');
+  const seedRuntime = new OrganismRuntime({
+    stateFile: seedStateFile,
+    autoRun: false,
+    enableLanguage: false,
+    intervalMs: 5_000,
+  });
+  let baseline;
+  try {
+    await seedRuntime.init();
+    await seedRuntime.step('generation-consistency-seed', { deliberate: false, spontaneous: true });
+    await seedRuntime.flush();
+    baseline = JSON.parse(await readFile(seedStateFile, 'utf8'));
+  } finally {
+    await seedRuntime.stop().catch(() => {});
+    await rm(seedDirectory, { recursive: true, force: true });
+  }
+
+  const saved = baseline.system?.runtimeCheckpointEnvelope;
+  assert.ok(saved, 'seed runtime must produce a canonical checkpoint envelope');
+  assert.ok(saved.coreTick >= 1);
+  const decode = name => JSON.parse(
+    inflateRawSync(Buffer.from(saved.owners[name].payloadBase64, 'base64')).toString('utf8'),
+  );
+  const ownerSnapshots = () => ({
+    world: decode('world'),
+    openLoop: decode('openLoop'),
+    cognitiveSpine: decode('cognitiveSpine'),
+    riskAwareRecovery: decode('riskAwareRecovery'),
+    cognitiveHealth: decode('cognitiveHealth'),
+    journalOffset: structuredClone(saved.journalOffset),
+  });
+  const build = snapshots => createRuntimeCheckpointEnvelope({
+    generation: saved.generation + 1,
+    checkpointId: `pass13-generation-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    coreTick: saved.coreTick,
+    createdAt: Date.now(),
+    snapshots,
+  });
+
+  // Control: the unchanged, same-generation owner set must still encode.
+  build(ownerSnapshots());
+
+  const futureCases = [
+    ['world', snapshots => { snapshots.world.snapshot.tick = saved.coreTick + 1; }],
+    ['cognitiveSpine', snapshots => { snapshots.cognitiveSpine.lastTick = saved.coreTick + 1; }],
+    ['riskAwareRecovery', snapshots => { snapshots.riskAwareRecovery.tick = saved.coreTick + 1; }],
+  ];
+  for (const [owner, skew] of futureCases) {
+    const snapshots = ownerSnapshots();
+    skew(snapshots);
+    assert.throws(
+      () => build(snapshots),
+      new RegExp(`${owner}:owner-tick-ahead-of-core`),
+      `${owner} state produced after the Core tick must not be encoded as one generation`,
+    );
+  }
+});
+
+test('restore rejects a hash-valid envelope from a later Core generation than the canonical state', async () => {
+  const seedDirectory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-generation-restore-seed-'));
+  const seedStateFile = path.join(seedDirectory, 'organism.json');
+  const seedRuntime = new OrganismRuntime({
+    stateFile: seedStateFile,
+    autoRun: false,
+    enableLanguage: false,
+    intervalMs: 5_000,
+  });
+  let baseline;
+  try {
+    await seedRuntime.init();
+    await seedRuntime.step('generation-restore-seed', { deliberate: false, spontaneous: true });
+    await seedRuntime.flush();
+    baseline = JSON.parse(await readFile(seedStateFile, 'utf8'));
+  } finally {
+    await seedRuntime.stop().catch(() => {});
+    await rm(seedDirectory, { recursive: true, force: true });
+  }
+
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-generation-restore-'));
+  const stateFile = path.join(directory, 'organism.json');
+  let runtime;
+  try {
+    const persisted = structuredClone(baseline);
+    const saved = persisted.system?.runtimeCheckpointEnvelope;
+    assert.ok(saved, 'seed runtime must produce a canonical checkpoint envelope');
+    const decode = name => JSON.parse(
+      inflateRawSync(Buffer.from(saved.owners[name].payloadBase64, 'base64')).toString('utf8'),
+    );
+    // Internally consistent (no owner tick is ahead of coreTick) but bound to a Core
+    // generation the canonical state never reached.
+    persisted.system.runtimeCheckpointEnvelope = createRuntimeCheckpointEnvelope({
+      generation: saved.generation + 1,
+      checkpointId: `pass13-future-core-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      coreTick: saved.coreTick + 1_000,
+      createdAt: Date.now(),
+      snapshots: {
+        world: decode('world'),
+        openLoop: decode('openLoop'),
+        cognitiveSpine: decode('cognitiveSpine'),
+        riskAwareRecovery: decode('riskAwareRecovery'),
+        cognitiveHealth: decode('cognitiveHealth'),
+        journalOffset: structuredClone(saved.journalOffset),
+      },
+    });
+    await writeFile(stateFile, JSON.stringify(persisted), 'utf8');
+
+    runtime = new OrganismRuntime({
+      stateFile,
+      autoRun: false,
+      enableLanguage: false,
+      intervalMs: 5_000,
+    });
+    await assert.rejects(
+      runtime.init(),
+      /runtime-checkpoint-envelope-restore-rejected:envelope-core-tick-ahead-of-canonical-state/,
+    );
+  } finally {
+    if (runtime) await runtime.stop().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
