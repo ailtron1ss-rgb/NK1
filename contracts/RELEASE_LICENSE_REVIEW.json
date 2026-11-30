@@ -223,6 +223,20 @@
     },
     {
       "status": "pending",
+      "licenseExpression": "MIT",
+      "redistributionApproved": false,
+      "reviewerType": null,
+      "reviewer": null,
+      "reviewedAt": null,
+      "evidenceRef": "legacy/input-archives/hexis-selected-2026-10-24/SOURCE_MANIFEST.md#upstream",
+      "path": "legacy/input-archives/hexis-selected-2026-10-24/LICENSE",
+      "sha256": "b5138e29f1b4a2ca7f6106af7317efb23d89e255867609b79cd26baef4843308",
+      "inventoryStatus": "upstream-license-exact-match",
+      "spdxIdentifier": "MIT",
+      "note": "Local LICENSE is byte-identical to QuixiAI/Hexis LICENSE at pinned upstream commit 9e718951dc2a50dfcdc6f22513a1916315840132. This is a license evidence classification only; human redistribution review remains pending."
+    },
+    {
+      "status": "pending",
       "licenseExpression": "Apache-2.0",
       "redistributionApproved": false,
       "reviewerType": null,
