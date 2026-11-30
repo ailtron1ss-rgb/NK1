@@ -3571,16 +3571,6 @@ export class OrganismCore {
     operationalStatusSnapshot() {
         if (!this.ready)
             throw new Error('OrganismCore.init() must be called first');
-        const hasFeedbackSignal = [
-            outcome.success,
-            outcome.reward,
-            outcome.surprise,
-            outcome.observation?.success,
-        ].some(value => typeof value === 'number' && Number.isFinite(value))
-            || Boolean(outcome.worldTransition || outcome.worldEvent);
-        // An empty envelope is not a neutral observed result and must not decay state.
-        if (!hasFeedbackSignal)
-            return;
         const state = this.persisted.state;
         const body = this.persisted.facets.embodiment.body;
         const identity = this.persisted.facets.consciousness.identityContinuity;
@@ -4426,6 +4416,7 @@ export class OrganismCore {
         surprise?: number;
         notes?: string;
         evidenceSource?: any;
+        worldEvent?: OrganismObservation['worldEvent'];
         worldTransition?: WorldTransitionForOrganism;
         observation?: OrganismObservation;
     }): Promise<void> {
@@ -4443,7 +4434,7 @@ export class OrganismCore {
             outcome.surprise,
             outcome.observation?.success,
         ].some(value => typeof value === 'number' && Number.isFinite(value))
-            || Boolean(outcome.worldTransition);
+            || Boolean(outcome.worldTransition || outcome.worldEvent);
         if (!hasFeedbackSignal)
             return;
         const success = clamp(outcome.success ?? (outcome.reward == null ? .5 : .5 + outcome.reward * .5));
@@ -9427,6 +9418,16 @@ export class OrganismCore {
         }
         if (!this.ready)
             throw new Error('OrganismCore.init() must be called first');
+        const hasFeedbackSignal = [
+            outcome.success,
+            outcome.reward,
+            outcome.surprise,
+            outcome.observation?.success,
+        ].some(value => typeof value === 'number' && Number.isFinite(value))
+            || Boolean(outcome.worldTransition || outcome.worldEvent);
+        // An empty envelope is not a neutral observed result and must not decay state.
+        if (!hasFeedbackSignal)
+            return;
         const trace = outcome.decisionId
             ? this.persisted.traces.find(candidate => candidate.id === outcome.decisionId)
             : this.persisted.traces[0];
