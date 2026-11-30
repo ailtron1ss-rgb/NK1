@@ -211,7 +211,7 @@ export interface RuntimeConfig extends OrganismConfig {
   /** Optional injected durable sidecar for autonomous risk/recovery calibration. */
   riskAwareRecoveryStore?: JsonStateStore<RiskAwareRecoveryControllerState>;
   worldStateStore?: JsonStateStore<PersistedWorld>;
-  journal?: { write(level: 'info'|'warn'|'error', event: string, data?: Record<string, unknown>): Promise<void> };
+  journal?: { write(level: 'info'|'warn'|'error', event: string, data?: Record<string, unknown>): Promise<void>; cursor?: () => Promise<RuntimeCheckpointJournalCursor> };
   visionBackend?: VisionSemanticBackend;
   /** Explicit opt-in to scheduled, Core-owned P23 candidate/shadow learner runs. */
   trustedShadowLearning?: TrustedShadowLearningScheduleConfig;
@@ -276,6 +276,22 @@ interface RuntimeCognitiveHealthMonitor {
   healthSnapshot():any;
   inspectHealth(input:RuntimeCognitiveHealthInput):RuntimeCognitiveHealthInspectionResult;
   reviewHealthSignal(id:string,verdict:'confirmed'|'false-positive'|'recovered',reviewer:string,evidenceRef?:string):boolean;
+}
+
+// Structural checkpoint contracts intentionally live at the Runtime boundary.
+// This avoids adding a Runtime -> codec module edge to the high-fan-in composition root.
+interface RuntimeCheckpointJournalCursor {
+  version:1; retainedSegments:number; retainedBytes:number; activeSegmentId:string|null;
+  activeSegmentBytes:number; activeSegmentRecords:number; activeSegmentTailSha256:string|null;
+  fileSynced:boolean; directorySynced:boolean;
+}
+interface RuntimeCheckpointOwnerSnapshots {
+  world:PersistedWorld;
+  openLoop:OpenLoopRadarState;
+  cognitiveSpine:CognitiveSpineScheduleState;
+  riskAwareRecovery:RiskAwareRecoveryControllerState;
+  cognitiveHealth:unknown|null;
+  journalOffset:RuntimeCheckpointJournalCursor;
 }
 
 export interface RuntimeStepOptions {
@@ -412,7 +428,7 @@ export class OrganismRuntime {
   private readonly voiceTranscriptCharacterName: string;
   private stepsSinceConsolidation = 0;
   private readonly worldStore: JsonStateStore<PersistedWorld>;
-  private readonly journal: { write(level: 'info'|'warn'|'error', event: string, data?: Record<string, unknown>): Promise<void> };
+  private readonly journal: { write(level: 'info'|'warn'|'error', event: string, data?: Record<string, unknown>): Promise<void>; cursor?: () => Promise<RuntimeCheckpointJournalCursor> };
   private readonly sensorIntervalMs: number;
   private readonly phonePolicy: PhonePolicyConfig;
   private worldDirtyCycles = 0;
@@ -616,6 +632,78 @@ export class OrganismRuntime {
     this.registerRuntimeClocks();
   }
 
+  private async runtimeCheckpointOwnerSnapshots(): Promise<RuntimeCheckpointOwnerSnapshots> {
+    let journalOffset: RuntimeCheckpointJournalCursor;
+    if (typeof this.journal.cursor === 'function') {
+      journalOffset = await this.journal.cursor();
+    } else {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('runtime-checkpoint-durable-journal-cursor-required');
+      }
+      // Explicitly non-durable test/development receipt; never confused with an fsync.
+      journalOffset = {
+        version: 1, retainedSegments: 0, retainedBytes: 0, activeSegmentId: null,
+        activeSegmentBytes: 0, activeSegmentRecords: 0, activeSegmentTailSha256: null,
+        fileSynced: false, directorySynced: false,
+      };
+    }
+    return {
+      world: this.environment.persisted(),
+      openLoop: this.openLoopRadar.snapshot(),
+      cognitiveSpine: this.cognitiveSpineScheduler.snapshot(),
+      riskAwareRecovery: this.unifiedCycle.riskAwareRecoverySnapshot(),
+      cognitiveHealth: this.cognitiveImmuneSystem?.snapshot() ?? null,
+      journalOffset,
+    };
+  }
+
+  private async restoreRuntimeCheckpointEnvelope(): Promise<boolean> {
+    const system = this.core.systemSnapshot() as unknown as Record<string, unknown>;
+    if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) return false;
+    const validation = this.core.validateRuntimeCheckpointEnvelope(system.runtimeCheckpointEnvelope);
+    if (!validation.ok) {
+      throw new Error(`runtime-checkpoint-envelope-restore-rejected:${validation.reason}`);
+    }
+    const snapshots = validation.snapshots;
+    if (!this.cognitiveImmuneSystem && snapshots.cognitiveHealth !== null) {
+      throw new Error('runtime-checkpoint-cognitive-health-owner-unavailable');
+    }
+    const previous = {
+      world: this.environment.persisted(),
+      openLoop: this.openLoopRadar.snapshot(),
+      cognitiveSpine: this.cognitiveSpineScheduler.snapshot(),
+      riskAwareRecovery: this.unifiedCycle.riskAwareRecoverySnapshot(),
+      cognitiveHealth: this.cognitiveImmuneSystem?.snapshot() ?? null,
+    };
+    try {
+      this.environment.restore(snapshots.world);
+      this.openLoopRadar.restore(snapshots.openLoop);
+      this.cognitiveSpineScheduler.restore(snapshots.cognitiveSpine);
+      this.unifiedCycle.restoreRiskAwareRecovery(snapshots.riskAwareRecovery);
+      if (this.cognitiveImmuneSystem && snapshots.cognitiveHealth !== null) {
+        this.cognitiveImmuneSystem.restore(snapshots.cognitiveHealth);
+      }
+    } catch (error) {
+      const rollbackErrors: unknown[] = [];
+      const rollback = (work: () => void) => { try { work(); } catch (failure) { rollbackErrors.push(failure); } };
+      rollback(() => this.environment.restore(previous.world));
+      rollback(() => this.openLoopRadar.restore(previous.openLoop));
+      rollback(() => this.cognitiveSpineScheduler.restore(previous.cognitiveSpine));
+      rollback(() => this.unifiedCycle.restoreRiskAwareRecovery(previous.riskAwareRecovery));
+      if (this.cognitiveImmuneSystem && previous.cognitiveHealth !== null) {
+        rollback(() => this.cognitiveImmuneSystem!.restore(previous.cognitiveHealth));
+      }
+      if (rollbackErrors.length) throw new AggregateError([error, ...rollbackErrors], 'runtime-checkpoint-owner-restore-and-rollback-failed');
+      throw error;
+    }
+    await this.journal.write('info', 'runtime.checkpoint-envelope.restored', {
+      generation: validation.envelope.generation,
+      coreTick: validation.envelope.coreTick,
+      worldTick: validation.envelope.worldTick,
+    });
+    return true;
+  }
+
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
     const run = this.queue.then(work, work);
     this.queue = run.then(() => undefined, () => undefined);
@@ -699,11 +787,14 @@ export class OrganismRuntime {
       // Re-verified active records and quarantined replay mismatches are persisted before
       // any cognitive step can use the language adapter path.
       await this.synapticMatrixStore.save(this.synapticMatrix.snapshot());
-      const restoredOpenLoopState = await this.openLoopStore.load();
-      this.openLoopRadar.restore(restoredOpenLoopState ?? undefined);
-      if (!restoredOpenLoopState) await this.openLoopStore.save(this.openLoopRadar.snapshot());
+      const restoredRuntimeCheckpoint = await this.restoreRuntimeCheckpointEnvelope();
+      const restoredOpenLoopState = restoredRuntimeCheckpoint ? null : await this.openLoopStore.load();
+      if (!restoredRuntimeCheckpoint) {
+        this.openLoopRadar.restore(restoredOpenLoopState ?? undefined);
+        if (!restoredOpenLoopState) await this.openLoopStore.save(this.openLoopRadar.snapshot());
+      }
       const systemSnapshot = this.core.systemSnapshot();
-      if (this.cognitiveImmuneSystem) {
+      if (!restoredRuntimeCheckpoint && this.cognitiveImmuneSystem) {
         try {
           this.cognitiveImmuneSystem.restore(await this.cognitiveImmuneStore.load() ?? undefined);
         } catch (error) {
@@ -712,7 +803,7 @@ export class OrganismRuntime {
           }).catch(() => {});
         }
       }
-      try {
+      if (!restoredRuntimeCheckpoint) try {
         this.cognitiveSpineScheduler.restore(await this.cognitiveSpineStore.load() ?? undefined);
       } catch (error) {
         // The optional cadence sidecar must never prevent the canonical organism from booting.
@@ -721,7 +812,7 @@ export class OrganismRuntime {
           message: String((error as any)?.message ?? error).slice(0, 180),
         }).catch(() => {});
       }
-      try {
+      if (!restoredRuntimeCheckpoint) try {
         this.unifiedCycle.restoreRiskAwareRecovery(await this.riskAwareRecoveryStore.load() ?? undefined);
       } catch (error) {
         this.unifiedCycle.restoreRiskAwareRecovery();
@@ -753,9 +844,14 @@ export class OrganismRuntime {
         processed: runtimeView.continuous?.processed,
       });
       this.core.setRuntimeClosure(this.runtimeClosure.snapshot());
-      const world = await this.worldStore.load();
-      this.environment.restore(world);
-      if (!world) { await this.worldStore.save(this.environment.persisted()); this.lastWorldCheckpointAt = Date.now(); }
+      if (!restoredRuntimeCheckpoint) {
+        const world = await this.worldStore.load();
+        this.environment.restore(world);
+        if (!world) { await this.worldStore.save(this.environment.persisted()); this.lastWorldCheckpointAt = Date.now(); }
+      }
+      // Register only after Core and all five Runtime owners have restored their
+      // authoritative legacy or envelope state; Core.init must not snapshot defaults.
+      this.core.setRuntimeCheckpointSnapshotProvider(() => this.runtimeCheckpointOwnerSnapshots());
       const snap = this.core.snapshot();
       await this.embodiment.init(snap.facets.embodiment?.body);
       this.embodiedRecovery.restore(snap.facets.embodiment?.embodiedRecovery);
@@ -2998,7 +3094,7 @@ export class OrganismRuntime {
         }
 
         try {
-          const persisted = await this.persistCognitiveSpineSchedule();
+          const persisted = await this.persistCognitiveSpineSchedule(false);
           durability.cognitiveSpine = persisted ? 'durable' : 'failed';
           if (!persisted) capture(new Error('cognitive-spine-durability-unconfirmed'));
         } catch (error) {
@@ -3006,7 +3102,7 @@ export class OrganismRuntime {
           capture(error);
         }
         try {
-          const persisted = await this.persistRiskAwareRecovery();
+          const persisted = await this.persistRiskAwareRecovery(false);
           durability.riskAwareRecovery = persisted ? 'durable' : 'failed';
           if (!persisted) capture(new Error('risk-aware-recovery-durability-unconfirmed'));
         } catch (error) {
@@ -3014,7 +3110,7 @@ export class OrganismRuntime {
           capture(error);
         }
         try {
-          await this.checkpointWorld(true);
+          await this.checkpointWorld(true, false);
           durability.world = 'durable';
         } catch (error) {
           durability.world = 'failed';
@@ -3096,8 +3192,11 @@ export class OrganismRuntime {
     }
   }
 
-  private async persistCognitiveSpineSchedule(): Promise<boolean> {
+  private async persistCognitiveSpineSchedule(commitCanonicalCheckpoint = true): Promise<boolean> {
     try {
+      // During stop(), the shared Core envelope is already committed once. Do not
+      // repeat a failed Core save before mirroring this owner to its legacy sidecar.
+      if (commitCanonicalCheckpoint) await this.core.flush();
       await this.cognitiveSpineStore.save(this.cognitiveSpineScheduler.snapshot());
       return true;
     } catch (error) {
@@ -3109,8 +3208,9 @@ export class OrganismRuntime {
     }
   }
 
-  private async persistRiskAwareRecovery(): Promise<boolean> {
+  private async persistRiskAwareRecovery(commitCanonicalCheckpoint = true): Promise<boolean> {
     try {
+      if (commitCanonicalCheckpoint) await this.core.flush();
       await this.riskAwareRecoveryStore.save(this.unifiedCycle.riskAwareRecoverySnapshot());
       return true;
     } catch (error) {
@@ -3355,8 +3455,9 @@ export class OrganismRuntime {
     return Date.now() - this.lastWorldCheckpointAt >= this.phonePolicy.worldCheckpointMinIntervalMs;
   }
 
-  private async checkpointWorld(force = false): Promise<void> {
+  private async checkpointWorld(force = false, commitCanonicalCheckpoint = true): Promise<void> {
     if (!this.shouldCheckpointWorld(force)) return;
+    if (commitCanonicalCheckpoint) await this.core.flush();
     await this.worldStore.save(this.environment.persisted());
     this.worldDirtyCycles = 0;
     this.lastWorldCheckpointAt = Date.now();
@@ -3373,7 +3474,8 @@ export class OrganismRuntime {
     const previous = this.openLoopRadar.snapshot();
     try {
       const result = mutation();
-      await this.openLoopStore.save(this.openLoopRadar.snapshot());
+      await this.core.flush();
+      await this.openLoopStore.save(this.openLoopRadar.snapshot()).catch(() => {});
       return result;
     } catch (error) {
       this.openLoopRadar.restore(previous);
@@ -3507,7 +3609,7 @@ export class OrganismRuntime {
   async flush(): Promise<void> {
     return this.enqueue(async () => {
       await this.core.flush();
-      await this.openLoopStore.save(this.openLoopRadar.snapshot());
+      await this.openLoopStore.save(this.openLoopRadar.snapshot()).catch(() => {});
       const view = this.core.runtimeClosureOperationalSnapshot();
       this.runtimeClosure.durable({ at: Date.now(), tick: view.tick, stateTick: view.tick, replaySignature: view.replaySignature, continuousTick: view.continuous?.tick, continuityProcessed: view.continuous?.processed, memoryCount: view.memoryCount });
       this.core.setRuntimeClosure(this.runtimeClosure.snapshot());
