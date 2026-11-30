@@ -26,7 +26,14 @@ function readVersion(command, args) {
 function assertPreconditions() {
   const npmVersion = readVersion(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--version']);
   const versions = TERMUX
-    ? assertTermuxToolchainVersions({ nodeVersion: process.version, npmVersion })
+    ? assertTermuxToolchainVersions({
+        nodeVersion: process.version,
+        npmVersion,
+        ...(RUN_RESEARCH ? {
+          pythonVersion: readVersion('python3', ['--version']),
+          expectedPythonVersion: readFileSync(path.join(ROOT, '.python-version'), 'utf8').trim(),
+        } : {}),
+      })
     : assertToolchainVersions({
         nodeVersion: process.version,
         npmVersion,
