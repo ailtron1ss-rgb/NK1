@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPinnedNodeMajor } from './lib/node-runtime.mjs';
-import { assertToolchainVersions, workspaceNeedsNodeModules } from './lib/super-startup.mjs';
+import { assertTermuxToolchainVersions, assertToolchainVersions, isTermuxEnvironment, researchBridgeEnabled, workspaceNeedsNodeModules } from './lib/super-startup.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -61,16 +61,24 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 async function main() {
-  const expectedNodeMajor = readPinnedNodeMajor(ROOT);
-  const expectedPythonVersion = readFileSync(path.join(ROOT, '.python-version'), 'utf8').trim();
-  const versions = assertToolchainVersions({
-    nodeVersion: process.version,
-    npmVersion: readVersion(npm, ['--version']),
-    pythonVersion: readVersion('python3', ['--version']),
-    expectedNodeMajor,
-    expectedPythonVersion,
-  });
-  console.log(`[quickstart] Node ${versions.node.major}, npm ${versions.npm.major}.${versions.npm.minor}, Python ${versions.python.major}.${versions.python.minor}: OK`);
+  const termux = isTermuxEnvironment();
+  const runResearch = researchBridgeEnabled();
+  const npmVersion = readVersion(npm, ['--version']);
+  const versions = termux
+    ? assertTermuxToolchainVersions({ nodeVersion: process.version, npmVersion })
+    : assertToolchainVersions({
+        nodeVersion: process.version,
+        npmVersion,
+        ...(runResearch ? {
+          pythonVersion: readVersion('python3', ['--version']),
+          expectedPythonVersion: readFileSync(path.join(ROOT, '.python-version'), 'utf8').trim(),
+        } : { expectedPythonVersion: null }),
+        expectedNodeMajor: readPinnedNodeMajor(ROOT),
+      });
+  const pythonLabel = versions.python
+    ? `Python ${versions.python.major}.${versions.python.minor}`
+    : 'research bridge disabled';
+  console.log(`[quickstart] Node ${versions.node.major}, npm ${versions.npm.major}.${versions.npm.minor}, ${pythonLabel}: OK`);
 
   const workspaces = ['app', 'runtime/neuro-kurisu'];
   const missing = workspaces.filter((workspace) => {
