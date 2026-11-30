@@ -637,8 +637,13 @@ export class OrganismRuntime {
     let journalOffset: RuntimeCheckpointJournalCursor;
     if (typeof this.journal.cursor === 'function') {
       journalOffset = await this.journal.cursor();
-      if (process.env.NODE_ENV === 'production' && journalOffset.fileSynced !== true) {
-        throw new Error('runtime-checkpoint-operational-journal-not-fsynced');
+      if (process.env.NODE_ENV === 'production') {
+        if (journalOffset.fileSynced !== true) {
+          throw new Error('runtime-checkpoint-operational-journal-not-fsynced');
+        }
+        if (journalOffset.directorySynced !== true) {
+          throw new Error('runtime-checkpoint-operational-journal-directory-not-fsynced');
+        }
       }
     } else {
       if (process.env.NODE_ENV === 'production') {
