@@ -549,3 +549,60 @@ test('accepted CognitiveHealth observations commit to the canonical Runtime enve
   }
 });
 
+test('failed canonical CognitiveHealth commit rolls back the owner and does not advance its sidecar', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-cognitive-health-rollback-'));
+  const stateFile = path.join(directory, 'organism.json');
+  const cognitiveHealthSystem = new CognitiveImmuneSystem();
+  let persisted = null;
+  let rejectWrites = false;
+  const stateStore = {
+    async load() { return persisted === null ? null : structuredClone(persisted); },
+    async save(value) {
+      if (rejectWrites) throw new Error('injected-cognitive-health-core-save-failure');
+      persisted = structuredClone(value);
+    },
+  };
+  let sidecarWrites = 0;
+  let sidecarSnapshot = null;
+  const cognitiveHealthStore = {
+    async load() { return null; },
+    async save(value) {
+      sidecarWrites += 1;
+      sidecarSnapshot = structuredClone(value);
+    },
+  };
+  const runtime = new OrganismRuntime({
+    stateFile,
+    stateStore,
+    autoRun: false,
+    enableLanguage: false,
+    intervalMs: 5_000,
+    cognitiveHealthSystem,
+    cognitiveHealthStore,
+  });
+  try {
+    await runtime.init();
+    const previousOwner = cognitiveHealthSystem.snapshot();
+    const previousEnvelope = structuredClone(persisted.system.runtimeCheckpointEnvelope);
+    const previousSidecarWrites = sidecarWrites;
+    rejectWrites = true;
+
+    await assert.rejects(
+      runtime.inspectCognitiveHealth({ tick: 1 }),
+      /injected-cognitive-health-core-save-failure/,
+    );
+
+    assert.deepEqual(cognitiveHealthSystem.snapshot(), previousOwner,
+      'a rejected canonical Core commit must restore the prior in-memory health owner');
+    assert.deepEqual(persisted.system.runtimeCheckpointEnvelope, previousEnvelope,
+      'a rejected canonical Core commit must retain the previous durable owner envelope');
+    assert.equal(sidecarWrites, previousSidecarWrites,
+      'the legacy sidecar must not advance before the canonical owner commit');
+    assert.equal(sidecarSnapshot, null);
+  } finally {
+    rejectWrites = false;
+    await runtime.stop().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
