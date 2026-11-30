@@ -79,6 +79,33 @@ test('strict directory fsync is performed for a durable record', async () => {
   });
 });
 
+test('production mode forces strict directory fsync for durable OperationalJournal events', async () => {
+  await withTempDirectory(async directory => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const journal = new OperationalJournal(join(directory, 'production-runtime.jsonl'), {
+        strictDirectoryFsync: false,
+      });
+      assert.equal(journal.strictDirectoryFsync, true,
+        'production must not allow durable journal records to opt out of directory fsync');
+      journal.syncDirectory = async () => {
+        if (journal.strictDirectoryFsync) throw new Error('injected-production-journal-directory-fsync-failure');
+        return false;
+      };
+      await assert.rejects(
+        journal.write('info', 'runtime.stop.durable', { tick: 5 }),
+        /injected-production-journal-directory-fsync-failure/,
+      );
+      assert.equal(journal.metrics().writes, 0,
+        'a durable event without directory fsync must not be counted as committed');
+    } finally {
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+    }
+  });
+});
+
 test('multi-segment rotation keeps the newest bounded history in order', async () => {
   await withTempDirectory(async directory => {
     const path = join(directory, 'runtime.jsonl');
