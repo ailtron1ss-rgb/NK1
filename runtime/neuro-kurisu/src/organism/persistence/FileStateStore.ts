@@ -87,7 +87,9 @@ export class FileStateStore<T> implements JsonStateStore<T> {
     this.backupPath = `${filePath}.bak`;
     this.backupEverySaves = Math.max(1, Math.floor(options.backupEverySaves ?? Number(process.env.NEURO_BACKUP_EVERY_SAVES || 4)));
     this.encoding = options.encoding ?? (/^v8$/i.test(String(process.env.NEURO_STATE_FORMAT || '')) ? 'v8' : 'json');
-    this.strictDirectoryFsync = options.strictDirectoryFsync ?? /^(1|true|yes|on)$/i.test(String(process.env.NEURO_STRICT_FSYNC ?? 'false'));
+    this.strictDirectoryFsync = process.env.NODE_ENV === 'production'
+      || options.strictDirectoryFsync === true
+      || /^(1|true|yes|on)$/i.test(String(process.env.NEURO_STRICT_FSYNC ?? 'false'));
     this.directoryFsyncEverySaves = Math.max(1, Math.floor(options.directoryFsyncEverySaves ?? Number(process.env.NEURO_DIRECTORY_FSYNC_EVERY_SAVES || 4)));
   }
 
