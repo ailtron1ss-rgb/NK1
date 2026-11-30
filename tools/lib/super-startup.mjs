@@ -156,7 +156,12 @@ export function researchBridgeEnabled(env = process.env) {
  * Termux Node packages may follow the repository's declared engine floor rather
  * than the desktop .nvmrc major pin. All workspaces declare Node >=22.12.0.
  */
-export function assertTermuxToolchainVersions({ nodeVersion, npmVersion }) {
+export function assertTermuxToolchainVersions({
+  nodeVersion,
+  npmVersion,
+  pythonVersion,
+  expectedPythonVersion,
+}) {
   const node = parseVersion(nodeVersion, 'Node.js');
   const npm = parseVersion(npmVersion, 'npm');
   if (node.major < 22 || (node.major === 22 && node.minor < 12)) {
@@ -165,6 +170,14 @@ export function assertTermuxToolchainVersions({ nodeVersion, npmVersion }) {
   if (npm.major < 10 || (npm.major === 10 && npm.minor < 8)) {
     throw new Error(`npm >=10.8.0 is required; found ${npmVersion}. Upgrade npm before installing dependencies.`);
   }
-  return { node, npm, python: null };
+  let python = null;
+  if (expectedPythonVersion !== undefined && expectedPythonVersion !== null && String(expectedPythonVersion).trim() !== '') {
+    python = parseVersion(pythonVersion, 'Python');
+    const expectedPython = String(expectedPythonVersion).trim().match(/^(\\d+)\\.(\\d+)/);
+    if (!expectedPython || python.major !== Number(expectedPython[1]) || python.minor !== Number(expectedPython[2])) {
+      throw new Error(`Python ${expectedPython?.[1] ?? 'configured' }.${expectedPython?.[2] ?? ''}.x is required by .python-version; found ${pythonVersion}.`);
+    }
+  }
+  return { node, npm, python };
 }
 
