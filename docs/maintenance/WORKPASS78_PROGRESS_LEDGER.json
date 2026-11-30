@@ -105,5 +105,62 @@
     "noSourceFilesDeleted": true,
     "releaseVersionSchemaDependenciesUnchanged": true
   },
-  "lastUpdated": "2026-11-30"
+  "lastUpdated": "2026-11-30",
+  "nextP0Audit": {
+    "date": "2026-11-30",
+    "document": "docs/maintenance/WORKPASS78_RUNTIME_CHECKPOINT_INTEGRATION_AUDIT.md",
+    "status": "AUDIT_COMPLETE_IMPLEMENTATION_NOT_STARTED",
+    "confirmed": {
+      "productionEnvelopeCreateCallSites": 0,
+      "productionEnvelopeValidationUse": "read-only diagnostics through Runtime -> Core",
+      "independentSidecarOwners": 5,
+      "sidecarRestoreBeforeWorldRestore": true,
+      "runtimeCoreInitBeforeSidecarRestore": true,
+      "journalCursorCaptureAvailable": true,
+      "journalReplayIntegrationConfirmed": false,
+      "strictDirectoryFsyncDefault": false
+    },
+    "reviewedFiles": [
+      {
+        "path": "runtime/neuro-kurisu/src/organism/system/RuntimeCheckpointEnvelope.ts",
+        "lines": 264,
+        "status": "COMPLETE"
+      },
+      {
+        "path": "runtime/neuro-kurisu/tests/runtime-checkpoint-envelope-foundation.mjs",
+        "lines": 109,
+        "status": "COMPLETE"
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/persistence/FileStateStore.ts",
+        "lines": 260,
+        "status": "COMPLETE"
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/persistence/OperationalJournal.ts",
+        "lines": 212,
+        "status": "COMPLETE"
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts",
+        "lines": 3586,
+        "status": "PARTIAL",
+        "ranges": [
+          "400-460",
+          "590-617",
+          "649-780",
+          "2921-3125",
+          "3390-3445",
+          "3507-3520"
+        ]
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts",
+        "bytes": 1408310,
+        "status": "NOT_REVIEWED_CONTENT_UNAVAILABLE_IN_FILE_API"
+      }
+    ],
+    "runtimeFilesChanged": false,
+    "reason": "Unsafe to integrate envelope before startup ordering, sidecar write-through consistency, strict durability and journal replay protocol are resolved."
+  }
 }
