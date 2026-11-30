@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { NekoPluginVoiceTranscriptBridge } from '../integration/neko/NekoPluginVoiceTranscriptBridge.ts';
 import type { NekoAsrProviderPort } from '../integration/neko/NekoAsrTranscriptAdapter.ts';
 import { assertCognitiveCycleBoundaryInput } from './CognitiveCycleBoundary.ts';
@@ -636,6 +637,9 @@ export class OrganismRuntime {
     let journalOffset: RuntimeCheckpointJournalCursor;
     if (typeof this.journal.cursor === 'function') {
       journalOffset = await this.journal.cursor();
+      if (process.env.NODE_ENV === 'production' && journalOffset.fileSynced !== true) {
+        throw new Error('runtime-checkpoint-operational-journal-not-fsynced');
+      }
     } else {
       if (process.env.NODE_ENV === 'production') {
         throw new Error('runtime-checkpoint-durable-journal-cursor-required');
@@ -682,6 +686,23 @@ export class OrganismRuntime {
       this.unifiedCycle.restoreRiskAwareRecovery(snapshots.riskAwareRecovery);
       if (this.cognitiveImmuneSystem && snapshots.cognitiveHealth !== null) {
         this.cognitiveImmuneSystem.restore(snapshots.cognitiveHealth);
+      }
+      // Restore methods may normalize, drop, or silently reject malformed state.
+      // Hash validation proves the bytes were preserved; readback proves each owner
+      // actually accepted the complete canonical snapshot.
+      const restoredOwners: Array<readonly [string, unknown, unknown]> = [
+        ['world', this.environment.persisted(), snapshots.world],
+        ['openLoop', this.openLoopRadar.snapshot(), snapshots.openLoop],
+        ['cognitiveSpine', this.cognitiveSpineScheduler.snapshot(), snapshots.cognitiveSpine],
+        ['riskAwareRecovery', this.unifiedCycle.riskAwareRecoverySnapshot(), snapshots.riskAwareRecovery],
+      ];
+      if (snapshots.cognitiveHealth !== null && this.cognitiveImmuneSystem) {
+        restoredOwners.push(['cognitiveHealth', this.cognitiveImmuneSystem.snapshot(), snapshots.cognitiveHealth]);
+      }
+      for (const [owner, actual, expected] of restoredOwners) {
+        if (!isDeepStrictEqual(actual, expected)) {
+          throw new Error(`runtime-checkpoint-owner-restore-readback-mismatch:${owner}`);
+        }
       }
     } catch (error) {
       const rollbackErrors: unknown[] = [];
