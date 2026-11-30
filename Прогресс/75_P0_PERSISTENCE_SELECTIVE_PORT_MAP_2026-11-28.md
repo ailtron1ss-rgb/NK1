@@ -51,3 +51,68 @@
 
 ## Next action
 Obtain a complete, verifiable copy of canonical `OrganismCore.ts` and `OrganismRuntime.ts` (without substituting the stale donor versions), then perform the save/restore lifecycle mapping before writing production code.
+
+
+## Update 2026-11-30 — production integration merged
+
+### Canonical result
+
+- Source immediately before integration: `workpass70-source@9f609c8523dc87497c3729befd85b100c71bcc2d`, tree `9ef11997e1da30a7dc8f77c855011516601244d1`.
+- PR #1243: [P0 Runtime checkpoint envelope integration](https://github.com/ailtron1ss-rgb/NK1/pull/1243).
+- PR head: `a1acc6d9343a12521a0b229ef2d8923c934741e1`, tree `6d878532b9b44cf777f8cded0f4a31ea0f32b023`.
+- Compare at merge: 7 commits ahead, 0 behind; 7 paths; +359 / -23.
+- Squash result: `cae8d1bc88285a8cf4d06bcddf5a9ff0dcd6438d`; parent is the exact pre-merge source SHA; result tree is the exact PR-head tree `6d878532b9b44cf777f8cded0f4a31ea0f32b023`.
+- Current `workpass70-source` now resolves to the merge commit above. `main` remains `06e01cdd0a8e60ed70991f22e842887f544d1ebf`.
+
+### Exact blobs in the merged tree
+
+| Path | Blob SHA |
+|---|---|
+| `.github/workflows/nk1-runtime-checkpoint-envelope-integration.yml` | `3cb3306a8114ab2ed4d9936ddda22076bda0b2af` |
+| `runtime/neuro-kurisu/package.json` | `3f281c8b06b589e08db546cdcb9169abc161ea40` |
+| `runtime/neuro-kurisu/src/organism/core/OrganismCore.ts` | `c330f694f8082c27f89287496f5e2549537ae3c0` |
+| `runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts` | `56c818a806613eb6f6891fa24d16d8940fa3775f` |
+| `runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts` | `c98e52ae9916e27de369af9e27ff8fe58b693b21` |
+| `runtime/neuro-kurisu/tests/big-pass-324-core-watchdog.mjs` | `c0ca459ecf479e46406fd47d55d5f415b6ddbd20` |
+| `runtime/neuro-kurisu/tests/runtime-checkpoint-envelope-integration-20261129.mjs` | `7fb6ca09a17035139b4b97ab0e83075a6f76e43a` |
+
+The complete seven-file patch was inspected. It adds canonical Core save/rollback, five Runtime owner snapshots, journal cursor capture, fail-closed envelope restore, migration preservation, focused acceptance tests and the path-filtered workflow. No donor files were copied wholesale.
+
+### Verification
+
+- Exact PR head `a1acc6d9343a12521a0b229ef2d8923c934741e1`: 90/90 GitHub Actions check-runs successful.
+- Focused PR workflow: [run 46251001706](https://github.com/ailtron1ss-rgb/NK1/actions/runs/46251001706) — success.
+- Focused workflow on the actual merge commit: [run 46378238935](https://github.com/ailtron1ss-rgb/NK1/actions/runs/46378238935) — success.
+- No submitted reviews or unresolved review threads at merge.
+- Scope is five owner snapshots plus a journal cursor in the canonical Core generation. The cursor records file/directory sync results; this does not claim journal replay or physical-device power-loss certification.
+
+### Updated P0 branch/PR register
+
+| PR / branch | Current evidence | Decision |
+|---|---|---|
+| #1243 / `aspect/p0-runtime-checkpoint-envelope-integration-20261129` | Merged as `cae8d1bc88285a8cf4d06bcddf5a9ff0dcd6438d`; branch tree equals merge tree | Safe cleanup candidate |
+| #1242 / `revival/runtime-checkpoint-envelope-foundation-20261128` | Merged as `9f609c8523dc87497c3729befd85b100c71bcc2d`; branch tree equals merge tree | Safe cleanup candidate |
+| #1235 / `neurocore-unified/workpass-08-source-candidate-live-20261128` | Merged as `b8b965b31c5e5d89eae834c6bf0a1727284df241`; branch tree equals merge tree | Safe cleanup candidate |
+| #1198 / `aspect/p0-persistence-integration-20261126` | 29 changed paths; 12 ahead / 108 behind current source; diverged | Keep; do not merge wholesale |
+| `integration-p0-durability-consolidation-20261127` | Same exact HEAD `54cbd67bd4df8cd134cb260991f6f1c14e2cf218` as #1198; same tree `9b67f99b094fc71fe07f44ac1d55dc54572dbbaf` | Exact alias; keep until #1198 unique content is dispositioned |
+| #1240 / `revival/p0-runtime-checkpoint-envelope-20261128` | 4 paths; 2 ahead / 2 behind current source; test-first acceptance overlaps #1243 but has separate doc/workflow | Keep for review; compare/retire only after preserving any unique test value |
+| #1170 / `aspect/p0-runtime-checkpoint-envelope-20261124` | 14 changed paths; 29 ahead / 108 behind | Keep; inspect projection-fault matrix and unique tests selectively |
+| #1174 / `aspect/continuity-runtime-durability-20261125` | 12 changed paths; 23 ahead / 67 behind | Keep; separate ContinuityLedger/ActionGateway work |
+| #1217 / `aspect/recovery-watchdog-durable-checkpoint` | 2 changed paths; 8 ahead / 68 behind | Keep; RecoveryWatchdog semantics need exact current-source review |
+
+The codec `RuntimeCheckpointEnvelope.ts` from #1198 is already preserved in canonical source as exact blob `8aba54f1bcacef909afba0d4ecb7bb85e4672be8`. #1243 adds the production save/restore wiring. The donor's other unique ContinuityLedger, OperationalJournal, RecoveryWatchdog, ActionGateway, workflow, documentation and fault-matrix changes have not been declared integrated merely because the envelope codec was ported.
+
+### Branch inventory and cleanup
+
+- Full post-merge inventory: 1,212 branches; 269 open PRs.
+- Relative to the previous report: branches +3 (1,209 → 1,212); open PRs +2 (267 → 269).
+- Three branch refs above have exact tree equality with their merged PR results and are safe candidates for later cleanup.
+- No branch was deleted. The repository's branch-retirement workflow is read-only (PR #1151); no automatic deletion or rewrite was attempted.
+
+### Release artifacts
+
+Published release metadata remains unchanged from 2026-10-19:
+- Neuro ZIP: 135,290,615 bytes; GitHub asset digest `c5cf6a63661e28b30f976d03c8839a231341d73a09489b9066f062e29b224286`.
+- WorkPass70 Hotfix ZIP: 136,354,713 bytes; GitHub asset digest `9effadfcf0d402b462dd9cf2fd5b5793742039c9260db80578be830952bf52eb`.
+
+Binary ZIP download and re-hash were not available in this run; only the published asset metadata/digests were checked. No Release asset or `main` change is claimed.
