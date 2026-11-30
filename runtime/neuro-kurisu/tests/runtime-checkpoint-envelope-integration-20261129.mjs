@@ -6,6 +6,7 @@ import test from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import { createRuntimeCheckpointEnvelope } from '../src/organism/system/RuntimeCheckpointEnvelope.ts';
 import { OrganismRuntime } from '../src/organism/core/OrganismRuntime.ts';
+import { CognitiveImmuneSystem } from '../src/organism/cognition/CognitiveImmuneSystem.ts';
 import { migratePersistedOrganism } from '../src/organism/persistence/StateMigrations.ts';
 
 test('forced Runtime flush writes one validated v2 envelope into the canonical Core state', async () => {
@@ -502,6 +503,47 @@ test('Runtime batches wait until an in-flight canonical checkpoint captures its 
     releaseCursor();
     await checkpoint?.catch(() => {});
     await batch?.catch(() => {});
+    await runtime.stop().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('accepted CognitiveHealth observations commit to the canonical Runtime envelope before sidecar mirroring', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-cognitive-health-'));
+  const stateFile = path.join(directory, 'organism.json');
+  const cognitiveHealthSystem = new CognitiveImmuneSystem();
+  let sidecarSnapshot = null;
+  const cognitiveHealthStore = {
+    async load() { return null; },
+    async save(value) { sidecarSnapshot = structuredClone(value); },
+  };
+  const runtime = new OrganismRuntime({
+    stateFile,
+    autoRun: false,
+    enableLanguage: false,
+    intervalMs: 5_000,
+    cognitiveHealthSystem,
+    cognitiveHealthStore,
+  });
+  try {
+    await runtime.init();
+    const previousGeneration = runtime.runtimeCheckpointDiagnostics().generation;
+    const inspected = await runtime.inspectCognitiveHealth({ tick: 1 });
+    assert.equal(inspected.observationAccepted, true);
+
+    const persisted = JSON.parse(await readFile(stateFile, 'utf8'));
+    const envelope = persisted.system?.runtimeCheckpointEnvelope;
+    assert.ok(envelope, 'canonical Core storage must contain the Runtime checkpoint envelope');
+    assert.ok(envelope.generation > previousGeneration,
+      'accepted CognitiveHealth state must advance the canonical checkpoint generation');
+    const cognitiveHealth = JSON.parse(
+      inflateRawSync(Buffer.from(envelope.owners.cognitiveHealth.payloadBase64, 'base64')).toString('utf8'),
+    );
+    assert.deepEqual(cognitiveHealth, cognitiveHealthSystem.snapshot(),
+      'the canonical envelope must contain the accepted CognitiveHealth owner snapshot');
+    assert.deepEqual(sidecarSnapshot, cognitiveHealth,
+      'the legacy CognitiveHealth sidecar must mirror the already-committed canonical owner');
+  } finally {
     await runtime.stop().catch(() => {});
     await rm(directory, { recursive: true, force: true });
   }
