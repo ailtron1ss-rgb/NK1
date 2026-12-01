@@ -408,6 +408,16 @@ function cloneActionGatewaySnapshot(snapshot: unknown): ActionExecutionLedgerSna
   }
 }
 const DIRECT_PERMISSION_ACTIONS = new Set(['http.voice.speak','http.voice.listen','http.voice.turn','http.voice.speak-reply']);
+const MUTATING_ACTION_TOKENS = new Set([
+  'write','set','send','speak','speech','listen','turn','capture','create','update','patch','post','put',
+  'delete','remove','move','rename','upload','execute','exec','run','command','install','launch','start',
+  'stop','shutdown','restart','modify','mutate','commit','publish','dispatch','type','press','tap','transfer',
+  'purchase','save','append','outbound','rewrite','apply','edit','change','record','submit','trigger','invoke',
+]);
+const READ_ONLY_ACTION_TOKENS = new Set([
+  'read','get','list','query','search','inspect','status','health','observe','lookup','fetch','discover',
+  'check','preview','describe','resolve','verify','reconcile','snapshot','metadata','capabilities','help',
+]);
 function inferPermissionClass(id:string, capability=''):ActionToolPermissionClass|null {
   const normalizedId=String(id||'').toLowerCase();
   // Synthesized conversational audio is an output channel, not a privileged device
@@ -423,19 +433,14 @@ function inferPermissionClass(id:string, capability=''):ActionToolPermissionClas
   if (/(^|[ ._-])(filesystem|file[ ._-]?(read|write|delete|move|edit)|directory|path[ ._-]?write)([ ._-]|$)/.test(text)) return 'filesystem';
   if (/(^|[ ._-])(code|shell|terminal|process|exec|command|script[ ._-]?run)([ ._-]|$)/.test(text)) return 'code';
   if (/(^|[ ._-])(system|service|restart|shutdown|settings[ ._-]?write|configuration[ ._-]?write)([ ._-]|$)/.test(text)) return 'system';
+  // A registered tool with a mutating verb is not made safe by an opaque ID,
+  // destructive:false metadata or a separate idempotency contract. Preserve the
+  // more specific web/device/filesystem/code classes above; otherwise fail closed.
+  const tokens=text.split(/[^a-z0-9]+/).filter(Boolean);
+  if(tokens.some(token=>MUTATING_ACTION_TOKENS.has(token))) return 'system';
   return null;
 }
 
-const MUTATING_ACTION_TOKENS = new Set([
-  'write','set','send','speak','speech','listen','turn','capture','create','update','patch','post','put',
-  'delete','remove','move','rename','upload','execute','exec','run','command','install','launch','start',
-  'stop','shutdown','restart','modify','mutate','commit','publish','dispatch','type','press','tap','transfer',
-  'purchase','save','append','outbound','rewrite','apply','edit','change','record','submit','trigger','invoke',
-]);
-const READ_ONLY_ACTION_TOKENS = new Set([
-  'read','get','list','query','search','inspect','status','health','observe','lookup','fetch','discover',
-  'check','preview','describe','resolve','verify','reconcile','snapshot','metadata','capabilities','help',
-]);
 function requiresDurableIdempotency(tool:ToolDefinition|undefined):boolean {
   if (!tool) return false;
   if (tool.requiresUndoFirst === true || Boolean(tool.undoFirst)) return true;
