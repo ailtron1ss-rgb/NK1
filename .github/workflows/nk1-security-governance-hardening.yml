@@ -10,6 +10,15 @@ on:
       - "runtime/neuro-kurisu/tests/neko-plugin-manifest-policy.mjs"
       - "runtime/neuro-kurisu/package.json"
       - ".github/workflows/nk1-security-governance-hardening.yml"
+  push:
+    branches: [revival/assembly]
+    paths:
+      - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
+      - "runtime/neuro-kurisu/tests/workpass53-action-approval-boundary.mjs"
+      - "runtime/neuro-kurisu/tests/neko-plugin-manifest-policy.mjs"
+      - "runtime/neuro-kurisu/package.json"
+      - "runtime/neuro-kurisu/package-lock.json"
+      - ".github/workflows/nk1-security-governance-hardening.yml"
   workflow_dispatch:
 
 permissions:
