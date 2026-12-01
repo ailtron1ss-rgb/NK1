@@ -2689,6 +2689,24 @@ export class OrganismRuntime {
     return {...result,repairEvidenceCount:repairEvidence.length};
   }
   async executeTool(id:string,input:Record<string,unknown>={},reason='runtime-tool',options:import('../system/ActionGateway.ts').ActionGatewayExecutionOptions={}){ return this.enqueue(()=>this.core.executeTool(id,input,reason,options)); }
+  async executeReusableSkill(...args: Parameters<OrganismCore['executeReusableSkill']>) {
+    return this.enqueue(() => this.core.executeReusableSkill(...args));
+  }
+  async requestActionToolApproval(...args: Parameters<OrganismCore['requestActionToolApproval']>) {
+    return this.enqueue(() => this.core.requestActionToolApproval(...args));
+  }
+  async resolveActionToolApproval(...args: Parameters<OrganismCore['resolveActionToolApproval']>) {
+    return this.enqueue(() => this.core.resolveActionToolApproval(...args));
+  }
+  async consumeDirectActionApproval(...args: Parameters<OrganismCore['consumeDirectActionApproval']>) {
+    return this.enqueue(() => this.core.consumeDirectActionApproval(...args));
+  }
+  async flushState(): Promise<void> {
+    return this.enqueue(() => this.core.flush());
+  }
+  async recordVoiceActivity(action: string): Promise<void> {
+    return this.enqueue(async () => { this.core.luminaRecordVoice(action); });
+  }
   async reconcileToolExecution(id:string,input:Record<string,unknown>={},reason='runtime-tool-reconciliation',options:import('../system/ActionGateway.ts').ActionGatewayExecutionOptions={}){ return this.enqueue(()=>this.core.reconcileToolExecution(id,input,reason,options)); }
   async executeProjectTool(id:string,input:Record<string,unknown>={},reason='project-tool',options:import('../system/ActionGateway.ts').ActionGatewayExecutionOptions={}){ return this.enqueue(()=>this.core.executeProjectTool(id,input,reason,options)); }
   async executeNextProjectStep(reason='project-step', input:Record<string,unknown>={}, options:import('../system/ActionGateway.ts').ActionGatewayExecutionOptions={}){ return this.enqueue(()=>this.core.executeNextProjectStep(reason,input,options)); }
