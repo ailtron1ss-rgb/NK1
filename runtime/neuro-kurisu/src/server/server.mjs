@@ -336,7 +336,9 @@ async function invokeCanonicalSynapticAdapter(request, candidate, routing) {
 
 async function invokeLanguage(request) {
     const started = Date.now();
-    const ecologyPreferredBackend = runtime.core.p40SelectModel('language', PHONE_MODE === false, request.maxTokens && request.maxTokens > 900 ? .82 : .72);
+    const ecologyPreferredBackend = await runtime.runSerializedMutation(
+        () => runtime.core.p40SelectModel('language', PHONE_MODE === false, request.maxTokens && request.maxTokens > 900 ? .82 : .72),
+    );
     const preferredBackend = LOCAL_LANGUAGE_BACKEND_POLICY.select({ localLlamaConfigured: LLAMA_CPP_PROVIDER.configured(), ecologyPreferredBackend });
     const effectiveBackend = preferredBackend === 'local-fallback'
         ? 'deterministic-policy-fallback'
@@ -353,13 +355,13 @@ async function invokeLanguage(request) {
     // failures isolated from the user-facing response; calling `.catch()` on its
     // undefined return value used to turn every successful chat into HTTP 500.
     try {
-        runtime.core.willRecordLanguageCompletion({
+        await runtime.runSerializedMutation(() => runtime.core.willRecordLanguageCompletion({
             provider,
             model,
             success: Boolean(response.text),
             latencyMs: finishedAt - started,
             at: finishedAt,
-        });
+        }));
     }
     catch {
         // Language attribution must never invalidate an otherwise successful reply.
@@ -370,7 +372,9 @@ async function invokeLanguage(request) {
         const match = /^(kobold|gemini|llama\.cpp):/i.exec(text);
         const failedProvider = match?.[1] || (text.startsWith('kobold') ? 'kobold' : text.startsWith('gemini') ? 'gemini' : text.startsWith('llama.cpp') ? 'llama.cpp' : undefined);
         if (failedProvider)
-            await runtime.core.recordLanguageFailure(failedProvider, finishedAt - started, false).catch(() => { });
+            await runtime.runSerializedMutation(
+                () => runtime.core.recordLanguageFailure(failedProvider, finishedAt - started, false),
+            ).catch(() => { });
     }
     return { ...response, preferredBackend, latencyMs: finishedAt - started };
 }
