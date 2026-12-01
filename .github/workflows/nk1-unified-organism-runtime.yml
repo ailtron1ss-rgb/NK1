@@ -5,6 +5,8 @@ on:
     branches: [workpass70-source, aspect/p2702-proxy-restore-guard-20261119]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/**"
+      - "runtime/neuro-kurisu/src/server/**"
+      - "docs/maintenance/WORKPASS78_*"
       - "runtime/neuro-kurisu/src/organism/system/**"
       - "runtime/neuro-kurisu/src/organism/cognition/**"
       - "runtime/neuro-kurisu/src/organism/world/**"
@@ -25,6 +27,8 @@ on:
     branches: [workpass70-source]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/**"
+      - "runtime/neuro-kurisu/src/server/**"
+      - "docs/maintenance/WORKPASS78_*"
       - "runtime/neuro-kurisu/src/organism/system/**"
       - "runtime/neuro-kurisu/src/organism/cognition/**"
       - "runtime/neuro-kurisu/src/organism/world/**"
@@ -127,3 +131,20 @@ jobs:
         run: npm --prefix runtime/neuro-kurisu run test:workpass642:cef-ordering
       - name: Organism runtime smoke
         run: npm --prefix runtime/neuro-kurisu run test:organism-smoke
+      - name: Server shutdown coordinator ordering regression
+        run: node --experimental-strip-types runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs
+      - name: Package validated full repository tree
+        run: |
+          mkdir -p "${RUNNER_TEMP}/neurocore-workpass78"
+          git archive --format=zip --output="${RUNNER_TEMP}/neurocore-workpass78/NeuroCore_WORKPASS78_FULL.zip" HEAD
+          printf 'validated_commit=%s\npr_head=%s\n' "$(git rev-parse HEAD)" "${{ github.event.pull_request.head.sha }}" > "${RUNNER_TEMP}/neurocore-workpass78/SOURCE_COMMIT.txt"
+          cd "${RUNNER_TEMP}/neurocore-workpass78"
+          sha256sum NeuroCore_WORKPASS78_FULL.zip > NeuroCore_WORKPASS78_FULL.zip.sha256
+      - name: Upload full validated project archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: NeuroCore-WORKPASS78-FULL
+          path: ${{ runner.temp }}/neurocore-workpass78/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

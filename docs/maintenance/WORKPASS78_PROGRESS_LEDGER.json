@@ -1,0 +1,275 @@
+{
+  "schema": "neurocore-progress-ledger/v1",
+  "pass": "WORKPASS78",
+  "date": "2026-11-30",
+  "repository": "ailtron1ss-rgb/NK1",
+  "baseBranch": "workpass70-source",
+  "baseCommit": "9f609c8523dc87497c3729befd85b100c71bcc2d",
+  "workingBranch": "workpass78-shutdown-durability-2026-11-30",
+  "pullRequest": {
+    "number": 1244,
+    "url": "https://github.com/ailtron1ss-rgb/NK1/pull/1244",
+    "state": "OPEN",
+    "draft": true,
+    "merged": false
+  },
+  "validatedImplementationCommit": "e70812c3108478a8053e88f95f0c321a9fb40aef",
+  "validatedMergePreviewCommit": "3285f27063c912e5a1f362a75ea150bea633b06a",
+  "validatedTreeSha": "b72fe9b34882b141aacff212791824b1e4316f44",
+  "inventory": {
+    "source": "GitHub Actions full source snapshot plus local SHA-256 scan",
+    "complete": true,
+    "truncated": false,
+    "files": 10831,
+    "directories": 925,
+    "nodes": 11756,
+    "fileBytes": 294059127,
+    "gitTreeMetadataCoveragePercent": 100,
+    "sha256Files": 10831,
+    "sha256CoveragePercent": 100,
+    "utf8TextFiles": 10732,
+    "binaryOrNonUtf8Files": 99,
+    "utf8TextLines": 4323157,
+    "csv": "docs/maintenance/WORKPASS78_FULL_SHA256_INVENTORY.csv",
+    "summary": "docs/maintenance/WORKPASS78_FULL_SHA256_INVENTORY_SUMMARY.json",
+    "note": "100% byte inventory means SHA-256 computed for all source-snapshot files. It does not mean 100% manual code review."
+  },
+  "manualReview": {
+    "completeFiles": 3,
+    "partialFiles": 2,
+    "notReviewedFiles": 10826,
+    "confirmedReviewedLines": 731,
+    "totalUtf8Lines": 4323157,
+    "projectLineCoveragePercent": 0.0169,
+    "focusFiles": 5,
+    "focusLines": 6931,
+    "focusReviewedLines": 731,
+    "focusCoveragePercent": 10.55,
+    "complete": [
+      "runtime/neuro-kurisu/tests/runtime-stop-durability-20261127.mjs",
+      "runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs",
+      "runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs"
+    ],
+    "partial": [
+      {
+        "path": "runtime/neuro-kurisu/src/server/server.mjs",
+        "totalLines": 3010,
+        "ranges": [
+          "1-20",
+          "2971-3010"
+        ]
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts",
+        "totalLines": 3586,
+        "ranges": [
+          "649-759",
+          "2921-3145"
+        ]
+      }
+    ],
+    "rule": "Tests, symbol indexing, line counting and hashing do not count as manual review."
+  },
+  "shutdownSlice": {
+    "implementationPercent": 100,
+    "newRegressionTestCoveragePercent": 100,
+    "githubActions": {
+      "status": "PASS",
+      "successful": 21,
+      "failed": 0,
+      "cancelled": 0,
+      "pending": 0,
+      "primaryRunId": 46365974573
+    },
+    "primaryWorkflow": "NK1 Unified organism runtime",
+    "focusedRegression": "PASS",
+    "fullSourceArchivePackaging": "PASS",
+    "artifactUpload": "PASS",
+    "artifactId": 15351699219,
+    "ciSourceZipSha256": "4f2b3b48289443edfeef19f0a19b5a739688698cad23866f0b1565c919cc97be"
+  },
+  "projectReadiness": {
+    "overallPercent": null,
+    "reason": "No validated denominator yet for total project behavioral acceptance; manual review and physical target acceptance remain incomplete.",
+    "nextP0": "Complete journal replay, crash/restart fault-matrix and target-device durability proof for the RuntimeCheckpointEnvelope production integration introduced by PR #1243.",
+    "blockers": [
+      "Manual review of 10,826 files remains outstanding; 2 large files are only partial",
+      "Journal replay and complete crash/restart durability proof remain unfinished after the initial production envelope integration in PR #1243.",
+      "Target-device, long-duration and all live external integration acceptance not established by this CI set"
+    ]
+  },
+  "integrity": {
+    "sourceZipCrc": "PASS",
+    "sourceTreeMatchesValidatedPrHead": true,
+    "sourceTreeHash": "b72fe9b34882b141aacff212791824b1e4316f44",
+    "noSourceFilesDeleted": true,
+    "releaseVersionSchemaDependenciesUnchanged": true
+  },
+  "lastUpdated": "2026-11-30",
+  "nextP0Audit": {
+    "date": "2026-11-30",
+    "document": "docs/maintenance/WORKPASS78_RUNTIME_CHECKPOINT_INTEGRATION_AUDIT.md",
+    "status": "HISTORICAL_SNAPSHOT_SUPERSEDED_BY_PR_1242_AND_1243",
+    "confirmed": {
+      "productionEnvelopeCreateCallSites": 0,
+      "productionEnvelopeValidationUse": "read-only diagnostics through Runtime -> Core",
+      "independentSidecarOwners": 5,
+      "sidecarRestoreBeforeWorldRestore": true,
+      "runtimeCoreInitBeforeSidecarRestore": true,
+      "journalCursorCaptureAvailable": true,
+      "journalReplayIntegrationConfirmed": false,
+      "strictDirectoryFsyncDefault": false
+    },
+    "reviewedFiles": [
+      {
+        "path": "runtime/neuro-kurisu/src/organism/system/RuntimeCheckpointEnvelope.ts",
+        "lines": 264,
+        "status": "COMPLETE"
+      },
+      {
+        "path": "runtime/neuro-kurisu/tests/runtime-checkpoint-envelope-foundation.mjs",
+        "lines": 109,
+        "status": "COMPLETE"
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/persistence/FileStateStore.ts",
+        "lines": 260,
+        "status": "COMPLETE"
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/persistence/OperationalJournal.ts",
+        "lines": 212,
+        "status": "COMPLETE"
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts",
+        "lines": 3586,
+        "status": "PARTIAL",
+        "ranges": [
+          "400-460",
+          "590-617",
+          "649-780",
+          "2921-3125",
+          "3390-3445",
+          "3507-3520"
+        ]
+      },
+      {
+        "path": "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts",
+        "bytes": 1408310,
+        "status": "NOT_REVIEWED_CONTENT_UNAVAILABLE_IN_FILE_API"
+      }
+    ],
+    "runtimeFilesChanged": false,
+    "reason": "Unsafe to integrate envelope before startup ordering, sidecar write-through consistency, strict durability and journal replay protocol are resolved.",
+    "supersededBy": {
+      "snapshotBaseCommit": "9f609c8523dc87497c3729befd85b100c71bcc2d",
+      "foundationPr": 1242,
+      "foundationMergeCommit": "9f609c8523dc87497c3729befd85b100c71bcc2d",
+      "productionIntegrationPr": 1243,
+      "productionIntegrationMergeCommit": "cae8d1bc88285a8cf4d06bcddf5a9ff0dcd6438d",
+      "currentStatus": "Initial production checkpoint write/restore integration is present; journal replay and full crash/restart proof remain open."
+    }
+  },
+  "followUpPass": {
+    "date": "2026-11-30",
+    "scope": "bounded HTTP drain, repeated-signal force exit, fatal-error durability",
+    "confirmedDefects": [
+      "unbounded server.close() wait could exit 1 after a durable shutdown when a keep-alive client stayed connected",
+      "repeated SIGINT/SIGTERM was ignored instead of forcing an exit",
+      "no uncaughtException/unhandledRejection durability path"
+    ],
+    "filesChanged": [
+      "runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs",
+      "runtime/neuro-kurisu/src/server/server.mjs",
+      "runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs",
+      "docs/maintenance/WORKPASS78_SHUTDOWN_DURABILITY_REPORT.md"
+    ],
+    "localValidation": {
+      "shutdownCoordinatorRegression": "PASS",
+      "typecheck": "PASS via npx typescript@5.9.3; repo-local script reported DEGRADED syntax-only because tsc is not installed",
+      "serverSmoke": "PASS",
+      "manualSigterm": {
+        "exitCode": 0,
+        "elapsedMs": 344
+      }
+    },
+    "githubActions": {
+      "status": "PASS_ON_REVIEWED_PRE_HARDENING_HEAD",
+      "validatedHead": "8f15b4b6dc6b26732f3a16c851d04d3c9b648204",
+      "totalChecks": 25,
+      "successful": 25,
+      "failed": 0,
+      "cancelled": 0,
+      "pending": 0
+    },
+    "notVerified": [
+      "browser/Live2D E2E",
+      "Android/Termux audio",
+      "long soak",
+      "production build with database migration"
+    ]
+  },
+  "reviewUpdate": {
+    "date": "2026-12-01",
+    "reviewedHead": "8f15b4b6dc6b26732f3a16c851d04d3c9b648204",
+    "reviewedTree": "7c0b49e4cb72c8c2965b57f5a4545d0ba3e5888a",
+    "reviewScope": "All eight PR #1244 changed files; complete review of new coordinator/test/workflow/maintenance documents, plus exact changed ranges in server.mjs and CHANGELOG.md.",
+    "completeFiles": [
+      {
+        "path": "runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs",
+        "blob": "489ed74bc3244f3e6bf5af3a0e929929419381f5",
+        "lines": 168
+      },
+      {
+        "path": "runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs",
+        "blob": "67f30039c424f69874025bba871637669d31d988",
+        "lines": 313
+      },
+      {
+        "path": ".github/workflows/nk1-unified-organism-runtime.yml",
+        "blob": "2ee0983679d016e4adae4a35eb6d356e4b5187b8",
+        "lines": 149
+      },
+      {
+        "path": "docs/maintenance/WORKPASS78_RUNTIME_CHECKPOINT_INTEGRATION_AUDIT.md",
+        "blob": "fb3e009ce751a30939f84c9c62f6181d155c2056",
+        "lines": 154
+      },
+      {
+        "path": "docs/maintenance/WORKPASS78_PROGRESS_LEDGER.json",
+        "blob": "da59662f4c9f777bdc39302dc3a2b55b2478f2e8",
+        "lines": 200
+      },
+      {
+        "path": "docs/maintenance/WORKPASS78_SHUTDOWN_DURABILITY_REPORT.md",
+        "blob": "1c7445f1cc08f9f368ac27958c631dbc3dbc9e66",
+        "lines": 87
+      }
+    ],
+    "partialFiles": [
+      {
+        "path": "runtime/neuro-kurisu/src/server/server.mjs",
+        "blob": "5f203152d21d0f29d3182770cfa5b6f9e5a7f4b7",
+        "ranges": [
+          "17-20",
+          "2968-3010"
+        ],
+        "reason": "Only the import and shutdown integration hunks differ from the exact base; surrounding 3,000-line file is unchanged."
+      },
+      {
+        "path": "CHANGELOG.md",
+        "blob": "635c9ff43b44cab1abdedc8d944b184767534112",
+        "ranges": [
+          "1-20"
+        ],
+        "reason": "The PR adds the top shutdown entry; other historical entries are outside this diff."
+      }
+    ],
+    "previousHeadChecks": {
+      "total": 25,
+      "successful": 25,
+      "failed": 0
+    }
+  }
+}
