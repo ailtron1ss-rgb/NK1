@@ -3123,7 +3123,7 @@ export class OrganismRuntime {
     } catch (error) {
       capture(error);
     }
-    await this.queue.catch(capture);
+    await this.mutationQueue.drain().catch(capture);
 
     // All queued cognitive work has drained, so the final flush is serialized
     // with the same queue used by step()/tool calls. Each persistence stage is
