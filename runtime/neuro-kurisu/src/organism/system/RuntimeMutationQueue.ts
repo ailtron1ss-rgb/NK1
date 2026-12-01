@@ -17,6 +17,11 @@ export class RuntimeMutationQueue {
   private tail: Promise<void> = Promise.resolve();
   private readonly scope = new AsyncLocalStorage<RuntimeMutationScope>();
 
+  /** Wait until all currently queued mutations have completed. */
+  drain(): Promise<void> {
+    return this.tail;
+  }
+
   run<T>(work: () => T | Promise<T>): Promise<T> {
     const activeScope = this.scope.getStore();
     if (activeScope?.active) {
