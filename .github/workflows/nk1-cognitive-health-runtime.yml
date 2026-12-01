@@ -7,6 +7,8 @@ on:
       - 'runtime/neuro-kurisu/src/organism/cognition/CognitiveImmuneSystem.ts'
       - 'runtime/neuro-kurisu/tests/cognitive-health-runtime-integration.mjs'
       - 'runtime/neuro-kurisu/tests/cognitive-immune-health-monitor.mjs'
+      - 'runtime/neuro-kurisu/package.json'
+      - 'runtime/neuro-kurisu/package-lock.json'
       - '.github/workflows/nk1-cognitive-health-runtime.yml'
   push:
     branches: [aspect/cognitive-health-current-source-20261123, revival/assembly]
@@ -15,6 +17,8 @@ on:
       - 'runtime/neuro-kurisu/src/organism/cognition/CognitiveImmuneSystem.ts'
       - 'runtime/neuro-kurisu/tests/cognitive-health-runtime-integration.mjs'
       - 'runtime/neuro-kurisu/tests/cognitive-immune-health-monitor.mjs'
+      - 'runtime/neuro-kurisu/package.json'
+      - 'runtime/neuro-kurisu/package-lock.json'
       - '.github/workflows/nk1-cognitive-health-runtime.yml'
 permissions:
   contents: read
