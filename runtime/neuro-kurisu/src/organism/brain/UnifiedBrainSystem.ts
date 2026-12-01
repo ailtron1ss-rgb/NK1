@@ -128,8 +128,13 @@ export class UnifiedBrainSystem {
   }
 
   tick(input: UnifiedBrainInput): UnifiedBrainFrame {
-    const tick = Math.max(0, Math.floor(input.tick ?? 0));
-    const dtMs = input.dtMs ?? 50;
+    const rawTick = input.tick ?? 0;
+    const previousTick = this.lastFrame && Number.isFinite(this.lastFrame.tick)
+      ? Math.max(0, Math.floor(this.lastFrame.tick))
+      : 0;
+    const tick = Number.isFinite(rawTick) ? Math.max(0, Math.floor(rawTick)) : previousTick;
+    const rawDtMs = input.dtMs ?? 50;
+    const dtMs = Number.isFinite(rawDtMs) ? Math.max(1, Math.min(5000, rawDtMs)) : 50;
     const novelty = clamp(input.novelty01 ?? 0.3);
     const uncertainty = clamp(input.uncertainty01 ?? 0.3);
     const conflict = clamp(input.conflict01 ?? 0.2);
