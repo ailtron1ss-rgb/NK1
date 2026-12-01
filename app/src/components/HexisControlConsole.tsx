@@ -32,6 +32,7 @@ export function HexisControlConsole() {
   const [retentionConfirmed, setRetentionConfirmed] = useState(false);
   const [outboxKey, setOutboxKey] = useState("");
   const [outboxId, setOutboxId] = useState("");
+  const [outboxLease, setOutboxLease] = useState<{ id: string; token: string; expiresAt: number } | null>(null);
   const [outboxChannel, setOutboxChannel] = useState("telegram");
   const [policyConnector, setPolicyConnector] = useState("telegram");
   const [policyAction, setPolicyAction] = useState("send");
@@ -51,6 +52,10 @@ export function HexisControlConsole() {
   const [placement, setPlacement] = useState("local");
   const [executionAction, setExecutionAction] = useState("tool.execute");
   const [risk, setRisk] = useState("0.4");
+
+  const activeOutboxLease = outboxLease?.id === outboxId && outboxLease.expiresAt > Date.now()
+    ? outboxLease
+    : null;
 
   const run = async (label: string, operation: () => Promise<unknown>) => {
     setBusy(true);
@@ -301,15 +306,52 @@ export function HexisControlConsole() {
           <div className="grid gap-2 sm:grid-cols-3">
             <input value={outboxKey} onChange={e => setOutboxKey(e.target.value)} placeholder="Idempotency key" className="h-10 rounded-md border border-border bg-bg px-3 text-xs text-fg" />
             <select value={outboxChannel} onChange={e => setOutboxChannel(e.target.value)} className="h-10 rounded-md border border-border bg-bg px-2 text-xs text-fg"><option>telegram</option><option>discord</option><option>whatsapp</option><option>http</option><option>generic</option></select>
-            <Button disabled={busy || !outboxKey} onClick={async () => { const result=await run("Queue outbox",()=>neuroApi.hexisOutboxEnqueue({idempotencyKey:outboxKey,kind:"notify",channel:outboxChannel,payload:{source:"operator-ui",text:context}})); const id=(result as any)?.result?.id; if(id) setOutboxId(String(id)); }}>Queue</Button>
+            <Button disabled={busy || !outboxKey} onClick={async () => {
+              const result = await run("Queue outbox", () => neuroApi.hexisOutboxEnqueue({
+                idempotencyKey: outboxKey, kind: "notify", channel: outboxChannel,
+                payload: { source: "operator-ui", text: context },
+              }));
+              const id = (result as any)?.result?.id;
+              if (id) {
+                setOutboxId(String(id));
+                setOutboxLease(null);
+              }
+            }}>Queue</Button>
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
-            <input value={outboxId} onChange={e => setOutboxId(e.target.value)} placeholder="Outbox id" className="h-10 min-w-0 flex-1 rounded-md border border-border bg-bg px-3 text-xs text-fg" />
-            <Button variant="outline" disabled={busy || !outboxId} onClick={() => void run("Claim outbox",()=>neuroApi.hexisOutboxClaim(outboxId))}>Claim</Button>
-            <Button disabled={busy || !outboxId} onClick={() => void run("ACK outbox",()=>neuroApi.hexisOutboxAck(outboxId,true))}>ACK published</Button>
-            <Button variant="outline" disabled={busy} onClick={() => void run("Reclaim outbox",()=>neuroApi.hexisOutboxReclaim())}>Reclaim stale</Button>
+            <input value={outboxId} onChange={e => { setOutboxId(e.target.value); setOutboxLease(null); }} placeholder="Outbox id" className="h-10 min-w-0 flex-1 rounded-md border border-border bg-bg px-3 text-xs text-fg" />
+            <Button variant="outline" disabled={busy || !outboxId} onClick={() => void run("Claim outbox", async () => {
+              const response = await neuroApi.hexisOutboxClaim(outboxId, 30_000);
+              const lease = (response as any)?.result;
+              if (typeof lease?.leaseToken !== "string" || !lease.leaseToken) {
+                throw new Error("Server did not return an outbox lease token.");
+              }
+              const expiresAt = Number(lease.leaseExpiresAt);
+              if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
+                throw new Error("Server returned an invalid or expired outbox lease.");
+              }
+              setOutboxLease({ id: outboxId, token: lease.leaseToken, expiresAt });
+              return response;
+            })}>Claim lease</Button>
+            <Button disabled={busy || !activeOutboxLease} onClick={() => void run("ACK outbox", async () => {
+              const response = await neuroApi.hexisOutboxAck(activeOutboxLease!.id, activeOutboxLease!.token, true);
+              setOutboxLease(null);
+              return response;
+            })}>ACK published</Button>
+            <Button variant="outline" disabled={busy} onClick={async () => {
+              const response = await run("Reclaim outbox", () => neuroApi.hexisOutboxReclaim());
+              setOutboxLease(null);
+              return response;
+            }}>Reclaim stale</Button>
             <Button variant="outline" disabled={busy} onClick={() => void run("Outbox state",()=>neuroApi.hexisOutbox())}>Inspect</Button>
           </div>
+          <p className="mt-2 text-[11px] text-muted">
+            {activeOutboxLease
+              ? `Active lease for this item expires at ${new Date(activeOutboxLease.expiresAt).toLocaleTimeString()}. The token remains in memory and is never shown or persisted by the UI.`
+              : outboxLease?.id === outboxId
+                ? "The local lease expired. Claim again or reclaim the stale outbox item."
+                : "Claim an item before ACK. ACK requires the current lease token; stale or foreign workers are rejected."}
+          </p>
         </Panel>
 
         <Panel title="Connector policy / authorisation" icon={<ShieldCheck className="size-4" />}>
