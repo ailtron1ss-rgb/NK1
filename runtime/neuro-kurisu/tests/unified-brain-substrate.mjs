@@ -131,6 +131,17 @@ const within01 = (x) => assert.ok(Number.isFinite(x) && x >= 0 && x <= 1, `expec
   restored.restore(snap);
   const b = restored.tick({ ...input, tick: 8 });
   assert.deepEqual(a.coupling, b.coupling, 'snapshot/restore must reproduce identical coupling');
+
+  const invalidTick = restored.tick({ ...input, tick: Number.NaN, dtMs: Number.NaN });
+  assert.equal(invalidTick.tick, 8, 'non-finite logical tick must reuse the last finite tick');
+  assert.ok(Number.isFinite(invalidTick.hypothalamicNuclei.tick));
+  assert.ok(Number.isFinite(invalidTick.thalamicNuclei.tick));
+  assert.equal(invalidTick.neuromodulation.dtMs, 50, 'non-finite dt must use the safe default');
+
+  const invalidClock = restored.tick({ ...input, tick: Number.POSITIVE_INFINITY, dtMs: -100 });
+  assert.equal(invalidClock.tick, 8, 'infinite logical tick must not contaminate downstream state');
+  assert.equal(invalidClock.neuromodulation.dtMs, 1, 'negative dt must clamp to the minimum');
+
 }
 
 // 8. Atlas now credits the new structural owners and closed critical gaps.
@@ -173,4 +184,4 @@ const within01 = (x) => assert.ok(Number.isFinite(x) && x >= 0 && x <= 1, `expec
   assert.equal(restored.snapshot().unifiedBrain.ticks, snap.unifiedBrain.ticks, 'coordinator restore must preserve unified brain ticks');
 }
 
-console.log(JSON.stringify({ pass: 'UNIFIED_BRAIN_SUBSTRATE', verified: true }, null, 2));
+console.log(JSON.stringify({ pass: 'UNIFIED_BRAIN_SUBSTRATE', verified: true, invalidTickGuard: true, dtBounds: true }, null, 2));
