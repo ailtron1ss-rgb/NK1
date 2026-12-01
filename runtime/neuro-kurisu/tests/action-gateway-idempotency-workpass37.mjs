@@ -137,7 +137,7 @@ test('reusable skill retries replay step receipts without duplicate causal proje
 test('an execution-finalizer failure leaves the receipt pending and blocks side-effect replay', async () => {
   const gateway = makeGateway();
   let calls = 0;
-  gateway.registerTool({ id: 'test.finalizer-failure', capability: 'test.write', destructive: false, execute: async () => { calls++; return { ok: true, applied: true }; } });
+  gateway.registerTool({ id: 'test.finalizer-failure', capability: 'test', destructive: false, execute: async () => { calls++; return { ok: true, applied: true }; } });
   gateway.setExecutionLedgerPersister(async () => {});
   gateway.setExecutionFinalizer(async () => { throw new Error('causal-projection-storage-failed'); });
   const first = await gateway.executeTool('test.finalizer-failure', {}, 'first', { idempotencyKey: 'finalizer-failure-key' });
@@ -201,7 +201,7 @@ test('completion receipt persistence failure is reported as recovery-required an
   const gateway = makeGateway();
   let calls = 0;
   let persists = 0;
-  gateway.registerTool({ id: 'test.completion-commit', capability: 'test.write', destructive: false, execute: async () => { calls++; return { ok: true, committed: true }; } });
+  gateway.registerTool({ id: 'test.completion-commit', capability: 'test', destructive: false, execute: async () => { calls++; return { ok: true, committed: true }; } });
   gateway.setExecutionLedgerPersister(async (snapshot) => {
     persists++;
     if (snapshot.records.some((row) => row.status === 'completed')) throw new Error('commit-store-offline');
@@ -278,7 +278,7 @@ test('idempotency key cannot silently rebind an action to a different decision o
   const gateway = makeGateway();
   gateway.setExecutionLedgerPersister(async () => {});
   let calls = 0;
-  gateway.registerTool({ id: 'test.decision-binding', capability: 'test.write', destructive: false, execute: async () => { calls++; return { ok: true, receipt: 'bound' }; } });
+  gateway.registerTool({ id: 'test.decision-binding', capability: 'test', destructive: false, execute: async () => { calls++; return { ok: true, receipt: 'bound' }; } });
   const first = await gateway.executeTool('test.decision-binding', { value: 1 }, 'decision-a', { idempotencyKey: 'decision-bound-operation', decisionId: 'decision-a', autonomous: true });
   assert.equal(first.ok, true);
   const differentDecision = await gateway.executeTool('test.decision-binding', { value: 1 }, 'decision-b', { idempotencyKey: 'decision-bound-operation', decisionId: 'decision-b', autonomous: true });
