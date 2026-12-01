@@ -312,10 +312,33 @@ assert.throws(
   const duplicateA = { ...validOutbox, id: 'out-duplicate-a', idempotencyKey: 'key-ambiguous' };
   const duplicateB = { ...validOutbox, id: 'out-duplicate-b', idempotencyKey: 'key-ambiguous' };
   const invalidOutbox = { ...validOutbox, id: 'out-invalid', attempts: -1 };
+  const incompleteLease = {
+    ...validOutbox, id: 'out-incomplete-lease', status: 'publishing', leaseToken: 'token-without-expiry',
+  };
+  const misplacedLease = {
+    ...validOutbox, id: 'out-misplaced-lease', leaseToken: 'token-on-pending-row', leaseExpiresAt: 200,
+  };
   const restored = new HexisAdaptationFabric();
-  restored.restore({ outbox: [validOutbox, duplicateA, duplicateB, invalidOutbox] });
+  restored.restore({ outbox: [validOutbox, duplicateA, duplicateB, invalidOutbox, incompleteLease, misplacedLease] });
   assert.deepEqual(restored.snapshot().outbox, [validOutbox],
-    'restore must drop malformed rows and every row sharing an ambiguous idempotency key');
+    'restore must drop malformed rows, invalid lease pairs and every row sharing an ambiguous idempotency key');
+
+  // A pre-lease persisted publishing row remains readable and is reclaimed only
+  // after the conservative legacy grace period.
+  const legacyPublishing = { ...validOutbox, id: 'out-legacy-publishing', status: 'publishing', updatedAt: 100 };
+  const legacy = new HexisAdaptationFabric();
+  legacy.restore({ outbox: [legacyPublishing] });
+  const realNow = Date.now;
+  Date.now = () => 100_000;
+  try {
+    assert.equal(legacy.reclaimOutbox(1_000), 1);
+    const recovered = legacy.snapshot().outbox[0];
+    assert.equal(recovered.status, 'pending');
+    assert.equal(recovered.leaseToken, undefined);
+    assert.equal(recovered.leaseExpiresAt, undefined);
+  } finally {
+    Date.now = realNow;
+  }
 }
 
 console.log('HEXIS_ADAPTATION_PASS');
