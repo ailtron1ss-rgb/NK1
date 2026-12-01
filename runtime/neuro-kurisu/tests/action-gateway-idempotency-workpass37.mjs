@@ -159,6 +159,18 @@ test('external tool postconditions enter the canonical observer and commit atomi
   await core.observe({ text: 'verify the switch state before changing it' }, 'operational');
   const pendingDecision = core.snapshot().system.canonicalTemporalCredit.pending.find((row) => !row.resolved);
   assert.ok(pendingDecision?.decisionId, 'the core should expose an exact pending decision for external reafference');
+  const decisionTrace = core.snapshot().traces.find((row) => row.id === pendingDecision.decisionId);
+  console.log('TEMPORAL_DECISION_DIAGNOSTIC=' + JSON.stringify({
+    decisionId: pendingDecision.decisionId,
+    pending: pendingDecision,
+    trace: decisionTrace ? {
+      id: decisionTrace.id,
+      tick: decisionTrace.tick,
+      stateBeforeTick: decisionTrace.stateBefore?.tick,
+      selected: decisionTrace.selected,
+    } : null,
+    tick: core.operationalStatusSnapshot().tick,
+  }));
   let calls = 0;
   core.registerActionTool({
     id: 'test.external-observation', capability: 'test.remote', destructive: false, projectAllowed: false,
@@ -201,19 +213,19 @@ test('completion receipt persistence failure is reported as recovery-required an
   const gateway = makeGateway();
   let calls = 0;
   let persists = 0;
-  gateway.registerTool({ id: 'test.completion-commit', capability: 'test', destructive: false, execute: async () => { calls++; return { ok: true, committed: true }; } });
+  gateway.registerTool({ id: 'test.completed-receipt', capability: 'test', destructive: false, execute: async () => { calls++; return { ok: true, committed: true }; } });
   gateway.setExecutionLedgerPersister(async (snapshot) => {
     persists++;
     if (snapshot.records.some((row) => row.status === 'completed')) throw new Error('commit-store-offline');
     if (persists > 1) throw new Error('repair-store-offline');
   });
-  const first = await gateway.executeTool('test.completion-commit', {}, 'commit-failure', { idempotencyKey: 'commit-failure-key' });
+  const first = await gateway.executeTool('test.completed-receipt', {}, 'commit-failure', { idempotencyKey: 'commit-failure-key' });
   assert.equal(calls, 1, 'the external side effect may already have happened exactly once');
   assert.equal(first.ok, false);
   assert.equal(first.outcomeClass, 'idempotency-recovery-required');
   assert.equal(first.idempotencyStatus, 'recovery-required');
   assert.equal(first.result.error, 'completion-receipt-persistence-failed');
-  const retry = await gateway.executeTool('test.completion-commit', {}, 'do-not-repeat', { idempotencyKey: 'commit-failure-key' });
+  const retry = await gateway.executeTool('test.completed-receipt', {}, 'do-not-repeat', { idempotencyKey: 'commit-failure-key' });
   assert.equal(retry.outcomeClass, 'idempotency-recovery-required');
   assert.equal(retry.result.error, 'idempotency-recovery-required');
   assert.equal(calls, 1, 'a missing durable completed receipt must never trigger a second side effect');
