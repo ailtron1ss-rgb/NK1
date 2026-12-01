@@ -5,6 +5,9 @@ on:
     branches: [workpass70-source, revival/assembly]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/integration/hexis/HexisAdaptationFabric.ts"
+      - "runtime/neuro-kurisu/tests/integration/hexis-adaptation.mjs"
       - "runtime/neuro-kurisu/src/organism/system/RuntimeMutationQueue.ts"
       - "runtime/neuro-kurisu/src/organism/system/node-async-hooks.d.ts"
       - "runtime/neuro-kurisu/src/organism/system/ContinuityLedger.ts"
@@ -23,6 +26,9 @@ on:
     branches: [revival/assembly]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/integration/hexis/HexisAdaptationFabric.ts"
+      - "runtime/neuro-kurisu/tests/integration/hexis-adaptation.mjs"
       - "runtime/neuro-kurisu/src/organism/system/RuntimeMutationQueue.ts"
       - "runtime/neuro-kurisu/src/organism/system/node-async-hooks.d.ts"
       - "runtime/neuro-kurisu/src/organism/system/ContinuityLedger.ts"
@@ -68,7 +74,9 @@ jobs:
         run: npm run test:runtime-mutation-queue
       - name: Verify HTTP write-route serialization policy
         run: npm run test:http-mutation-policy
-      - name: Verify concurrent Hexis outbox writes survive a Runtime restart
+      - name: Verify Hexis outbox schema migration, idempotency and lease ownership
+        run: npm run test:hexis-adaptation
+      - name: Verify concurrent Hexis outbox writes and lease persistence survive a Runtime restart
         run: npm run test:hexis-server-smoke
       - name: Existing Core and watchdog restart regressions
         run: npm run test:big-pass-324 && npm run test:big-pass-324:core
