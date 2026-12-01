@@ -116,13 +116,57 @@ assert.equal(outConflict.existingId,out.id);
 const missingOutboxKey=fabric.enqueueOutbox({idempotencyKey:'',kind:'notify',channel:'telegram',payload:{text:'not safe without key'}});
 assert.equal(missingOutboxKey.ok,false,'blank keys must not collapse unrelated messages');
 assert.equal(missingOutboxKey.error,'idempotency-key-required');
-assert.equal(fabric.claimOutbox(out.id)?.status,'publishing');
-assert.equal(fabric.ackOutbox(out.id,true)?.status,'published');
+const initialLease = fabric.claimOutbox(out.id, 10_000);
+assert.equal(initialLease?.status, 'publishing');
+assert.ok(initialLease?.leaseToken, 'claim must issue an opaque owner-bound lease token');
+assert.ok(initialLease?.leaseExpiresAt > Date.now(), 'claim must carry a bounded expiry');
+assert.equal(fabric.claimOutbox(out.id, 10_000), null, 'an active lease cannot be claimed by a second worker');
+assert.equal(fabric.ackOutbox(out.id, 'wrong-worker-token', true), null, 'an unrelated worker cannot acknowledge a claim');
+assert.equal(fabric.ackOutbox(out.id, initialLease.leaseToken, true)?.status, 'published');
+
+const leaseClockOriginal = Date.now;
+let leaseClock = 1_700_000_000_000;
+Date.now = () => leaseClock;
+try {
+  const expiringOut = fabric.enqueueOutbox({
+    idempotencyKey: 'k-expiring-lease', kind: 'notify', channel: 'telegram', payload: { text: 'lease-expiry' },
+  });
+  const firstLease = fabric.claimOutbox(expiringOut.id, 1_000);
+  assert.ok(firstLease?.leaseToken);
+  leaseClock += 1_001;
+  assert.equal(fabric.ackOutbox(expiringOut.id, firstLease.leaseToken, true), null,
+    'an acknowledgement after lease expiry must be rejected');
+  const secondLease = fabric.claimOutbox(expiringOut.id, 1_000);
+  assert.ok(secondLease?.leaseToken);
+  assert.notEqual(secondLease.leaseToken, firstLease.leaseToken, 'reclaim must rotate the lease capability');
+  assert.equal(fabric.ackOutbox(expiringOut.id, firstLease.leaseToken, true), null,
+    'a stale token cannot acknowledge a later claim');
+  assert.equal(fabric.ackOutbox(expiringOut.id, secondLease.leaseToken, true)?.status, 'published');
+
+  const reclaimedOut = fabric.enqueueOutbox({
+    idempotencyKey: 'k-reclaim-route', kind: 'notify', channel: 'telegram', payload: { text: 'reclaim-route' },
+  });
+  const reclaimLease = fabric.claimOutbox(reclaimedOut.id, 1_000);
+  assert.ok(reclaimLease?.leaseToken);
+  leaseClock += 1_001;
+  assert.equal(fabric.reclaimOutbox(60_000), 1,
+    'reclaim must prioritize explicit lease expiry over the legacy updatedAt grace period');
+  assert.equal(fabric.snapshot().outbox.find(entry => entry.id === reclaimedOut.id)?.status, 'pending');
+  assert.equal(fabric.snapshot().outbox.find(entry => entry.id === reclaimedOut.id)?.leaseToken, undefined);
+} finally {
+  Date.now = leaseClockOriginal;
+}
 // An identical logical action stays deduplicated even if the previous attempt reached a terminal state.
 assert.equal(fabric.enqueueOutbox({idempotencyKey:'k1',kind:'notify',channel:'telegram',payload:{text:'x',meta:{a:1,b:2}}}).id,out.id);
 assert.equal(fabric.snapshot().metrics.outboxIdempotencyConflicts,1);
 const failedOut=fabric.enqueueOutbox({idempotencyKey:'k-failed',kind:'notify',channel:'telegram',payload:{text:'may have escaped before timeout'}});
-for(let attempt=0;attempt<3;attempt++){assert.equal(fabric.claimOutbox(failedOut.id)?.status,'publishing');fabric.ackOutbox(failedOut.id,false,'synthetic-ambiguous-failure');}
+for(let attempt=0;attempt<3;attempt++){
+  const lease = fabric.claimOutbox(failedOut.id, 10_000);
+  assert.equal(lease?.status, 'publishing');
+  assert.ok(lease?.leaseToken);
+  const acknowledged = fabric.ackOutbox(failedOut.id, lease.leaseToken, false, 'synthetic-ambiguous-failure');
+  assert.equal(acknowledged?.status, attempt === 2 ? 'failed' : 'pending');
+}
 assert.equal(fabric.snapshot().outbox.find(x=>x.id===failedOut.id)?.status,'failed');
 assert.equal(fabric.enqueueOutbox({idempotencyKey:'k-failed',kind:'notify',channel:'telegram',payload:{text:'may have escaped before timeout'}}).id,failedOut.id,'failed terminal attempt must not create a second logical delivery');
 const legacySnapshot=fabric.snapshot(); delete legacySnapshot.metrics.outboxIdempotencyConflicts;
