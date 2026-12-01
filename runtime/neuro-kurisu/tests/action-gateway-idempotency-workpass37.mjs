@@ -3,7 +3,6 @@ import test from 'node:test';
 import { ActionGateway } from '../src/organism/system/ActionGateway.ts';
 import { OrganismCore } from '../src/organism/core/OrganismCore.ts';
 import { MemoryStateStore } from '../src/organism/persistence/MemoryStateStore.ts';
-import { isTrustedDecisionLinkedExternalPostcondition, isTrustedExternalPostconditionVerification } from '../src/organism/system/OutcomeVerificationService.ts';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const makeGateway = (config = {}) => { const gateway = new ActionGateway(config); gateway.setExecutionLedgerPersister(async () => {}); return gateway; };
@@ -160,46 +159,19 @@ test('external tool postconditions enter the canonical observer and commit atomi
   await core.observe({ text: 'verify the switch state before changing it' }, 'operational');
   const pendingDecision = core.snapshot().system.canonicalTemporalCredit.pending.find((row) => !row.resolved);
   assert.ok(pendingDecision?.decisionId, 'the core should expose an exact pending decision for external reafference');
-  const decisionTrace = core.snapshot().traces.find((row) => row.id === pendingDecision.decisionId);
-  console.log('TEMPORAL_DECISION_DIAGNOSTIC=' + JSON.stringify({
-    decisionId: pendingDecision.decisionId,
-    pending: pendingDecision,
-    trace: decisionTrace ? {
-      id: decisionTrace.id,
-      tick: decisionTrace.tick,
-      stateBeforeTick: decisionTrace.stateBefore?.tick,
-      selected: decisionTrace.selected,
-    } : null,
-    tick: core.operationalStatusSnapshot().tick,
-  }));
   let calls = 0;
   core.registerActionTool({
     id: 'test.external-observation', capability: 'test.remote', destructive: false, projectAllowed: false,
     observationSource: { sourceId: 'test.remote-api', sourceClass: 'external-api', channel: 'http', independenceKey: 'test-api-instance' },
     execute: async () => { calls++; return { ok: true, changed: true }; },
-    verify: async (context) => {
-      console.log('TEMPORAL_VERIFIER_CONTEXT=' + JSON.stringify({
-        toolId: context.toolId, decisionId: context.decisionId, executionId: context.executionId, input: context.input,
-      }));
-      return {
+    verify: async () => ({
       verified: true, basis: 'external-postcondition', externalObservation: true, confidence01: .98,
       observationId: 'external-observation-fixture-1', expectedPostcondition: 'switch=on', observedPostcondition: 'switch=on',
       notes: 'fixture source confirms remote postcondition',
       observedWorldContextAfter: { tick: 1, location: 'lab', energy: .8, attention: .7, uncertainty: .1, facts: ['switch=on'], objects: [], events: ['switch:turned-on'] },
-      };
-    },
+    }),
   });
   const result = await core.executeTool('test.external-observation', { command: 'on' }, 'external-verification-test', { idempotencyKey: 'external-operation-1', decisionId: pendingDecision.decisionId, autonomous: true });
-  console.log('TEMPORAL_RESULT_BINDING=' + JSON.stringify({
-    toolId: result.tool,
-    executionId: result.executionId,
-    decisionId: pendingDecision.decisionId,
-    trustWithoutIds: isTrustedExternalPostconditionVerification(result.verification, {command:'on'}),
-    trustWithIds: isTrustedDecisionLinkedExternalPostcondition(result.verification, {
-      toolId:'test.external-observation', input:{command:'on'}, executionId:result.executionId, decisionId:pendingDecision.decisionId,
-    }),
-    verification: result.verification,
-  }));
   assert.equal(result.ok, true);
   assert.equal(core.externalObserverSnapshot().observations.length, 1, 'tool postcondition must enter the single observer fabric');
   assert.equal(core.externalObserverSnapshot().assessments.length, 1);
