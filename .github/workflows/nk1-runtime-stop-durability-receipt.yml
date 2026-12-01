@@ -2,11 +2,14 @@ name: NK1 runtime shutdown partial durability receipt
 
 on:
   pull_request:
-    branches: [workpass70-source]
+    branches: [workpass70-source, revival/assembly]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts"
+      - "runtime/neuro-kurisu/src/server/server.mjs"
+      - "runtime/neuro-kurisu/src/server/graceful-shutdown.mjs"
       - "runtime/neuro-kurisu/src/organism/system/ContinuityLedger.ts"
       - "runtime/neuro-kurisu/tests/runtime-stop-durability-20261127.mjs"
+      - "runtime/neuro-kurisu/tests/server-smoke.mjs"
       - "runtime/neuro-kurisu/package.json"
       - ".github/workflows/nk1-runtime-stop-durability-receipt.yml"
   workflow_dispatch:
@@ -38,5 +41,7 @@ jobs:
         run: npm run test:runtime-stop-durability
       - name: Existing Core and watchdog restart regressions
         run: npm run test:big-pass-324 && npm run test:big-pass-324:core
+      - name: Verify the HTTP server awaits Runtime durability before process exit
+        run: npm run test:server-smoke
       - name: Runtime typecheck
         run: npm run typecheck
