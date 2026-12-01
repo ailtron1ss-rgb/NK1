@@ -7,6 +7,7 @@ test('known Core write and review routes enter the shared Runtime queue', () => 
     ['POST', '/api/organism/personhood/interest'],
     ['POST', '/api/organism/integration/hexis/outbox/claim'],
     ['POST', '/api/organism/integration/hexis/outbox/ack'],
+    ['POST', '/api/organism/integration/outbound'],
     ['POST', '/api/organism/constitution/proposals'],
     ['POST', '/api/organism/constitution/proposals/p-123/review'],
     ['POST', '/api/organism/learning/skills/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/promote'],
@@ -21,7 +22,6 @@ test('long external I/O and known read-only POST routes do not hold the mutation
   for (const path of [
     '/api/organism/learning/compound-repair-revision',
     '/api/organism/integration/web/validate',
-    '/api/organism/integration/outbound',
     '/api/organism/voice/speak',
     '/api/organism/voice/listen',
     '/api/organism/voice/turn',
