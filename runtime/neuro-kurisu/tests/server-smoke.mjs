@@ -181,13 +181,32 @@ try {
   const observed=await fetch(`http://127.0.0.1:${port}/api/organism/external-observer/observe`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sourceId:'server-smoke',sourceClass:'device',channel:'sensor',claimKey:'smoke',observedPostcondition:'smoke=ok',confidence01:.95,expectedPostcondition:'smoke=ok'})}); if(!observed.ok) throw new Error('external observer ingestion endpoint');
   console.log('SERVER_SMOKE=PASS');
 } finally {
+  let forcedShutdown = false;
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   if (child.exitCode === null && child.signalCode === null) {
-    await Promise.race([new Promise(resolve=>child.once('exit',resolve)), new Promise(resolve=>setTimeout(resolve,1_500))]);
+    const exited = await Promise.race([
+      new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal }))),
+      new Promise(resolve => setTimeout(() => resolve(null), 12_000)),
+    ]);
+    if (exited) childExit = { code: exited.code, signal: exited.signal };
   }
   if (child.exitCode === null && child.signalCode === null) {
+    forcedShutdown = true;
     child.kill('SIGKILL');
-    await Promise.race([new Promise(resolve=>child.once('exit',resolve)), new Promise(resolve=>setTimeout(resolve,1_000))]);
+    const exited = await Promise.race([
+      new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal }))),
+      new Promise(resolve => setTimeout(() => resolve(null), 1_000)),
+    ]);
+    if (exited) childExit = { code: exited.code, signal: exited.signal };
   }
   await rm(dir,{recursive:true,force:true});
+  if (forcedShutdown) {
+    throw new Error('server failed to complete graceful shutdown within 12 seconds; smoke had to use SIGKILL');
+  }
+  if (childExit?.code !== 0 || childExit?.signal) {
+    throw new Error(`server graceful shutdown exited unexpectedly: ${JSON.stringify(childExit)}; output=${output.slice(-1200)}`);
+  }
+  if (!output.includes('SERVER_SHUTDOWN_DURABLE=PASS')) {
+    throw new Error(`server exited without a confirmed durable shutdown receipt; output=${output.slice(-1600)}`);
+  }
 }
