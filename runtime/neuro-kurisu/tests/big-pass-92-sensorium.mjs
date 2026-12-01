@@ -11,6 +11,7 @@ const previousEnv = {
   PATH: process.env.PATH,
   DEVICE_VISION_LIVE: process.env.DEVICE_VISION_LIVE,
   NEURO_ACTION_RECEIPT_DIR: process.env.NEURO_ACTION_RECEIPT_DIR,
+  NK1_TEST_CAMERA_MARKER: process.env.NK1_TEST_CAMERA_MARKER,
 };
 const dir = await mkdtemp(path.join(os.tmpdir(), 'nk-p92-'));
 const semanticDir = await mkdtemp(path.join(os.tmpdir(), 'nk-p92-backend-'));
@@ -55,6 +56,7 @@ try {
     '#!/usr/bin/env node',
     "const fs = require('node:fs');",
     'const args = process.argv.slice(2);',
+    'if (process.env.NK1_TEST_CAMERA_MARKER) fs.writeFileSync(process.env.NK1_TEST_CAMERA_MARKER, "ran");',
     "if (args[0] !== '-c' || !args[2]) process.exit(2);",
     'fs.writeFileSync(args[2], Buffer.from([0xff,0xd8,0xff,0xc0,0x00,0x11,0x08,0x00,0xf0,0x01,0x40,0x03,0x01,0x11,0x00,0x02,0x11,0x01,0x03,0x11,0x01,0xff,0xd9]));',
     '',
@@ -65,6 +67,8 @@ try {
   process.env.PATH = `${binDir}${path.delimiter}${previousEnv.PATH ?? ''}`;
   process.env.DEVICE_VISION_LIVE = '1';
   process.env.NEURO_ACTION_RECEIPT_DIR = path.join(semanticDir, 'receipts');
+  const cameraMarker = path.join(semanticDir, 'camera-command-ran');
+  process.env.NK1_TEST_CAMERA_MARKER = cameraMarker;
 
   const semanticBackend = {
     id: 'test-vision',
@@ -95,8 +99,24 @@ try {
   });
   await rtBackend.init();
 
-  const captured = await rtBackend.captureCamera(0, false, { idempotencyKey: 'a'.repeat(64) });
+  const cameraInput = rtBackend.cameraCaptureToolInput(0, false);
+  const cameraOptions = { idempotencyKey: 'a'.repeat(64) };
+  const blocked = await rtBackend.captureCamera(0, false, cameraOptions);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.outcomeClass, 'approval-required');
+  await assert.rejects(access(cameraMarker), { code: 'ENOENT' }, 'camera command must not run before one-shot approval');
+
+  const approval = await rtBackend.core.requestActionToolApproval(
+    'organism.device.capture', cameraInput, 'p92-synthetic-camera-test', cameraOptions, 'execute',
+  );
+  assert.equal(approval.created, true);
+  assert.ok(approval.request?.id);
+  const resolved = await rtBackend.core.resolveActionToolApproval(approval.request.id, true);
+  assert.equal(resolved.ok, true);
+
+  const captured = await rtBackend.captureCamera(0, false, { ...cameraOptions, approvalId: approval.request.id });
   assert.equal(captured.ok, true);
+  assert.ok(await access(cameraMarker)); 
   assert.equal(captured.semanticVision, true);
   assert.equal(captured.semanticBackend, 'test-vision');
   assert.equal(rtBackend.core.cameraEvidenceSnapshot().semanticFrames, 1);
@@ -112,6 +132,7 @@ try {
   if (previousEnv.PATH === undefined) delete process.env.PATH; else process.env.PATH = previousEnv.PATH;
   if (previousEnv.DEVICE_VISION_LIVE === undefined) delete process.env.DEVICE_VISION_LIVE; else process.env.DEVICE_VISION_LIVE = previousEnv.DEVICE_VISION_LIVE;
   if (previousEnv.NEURO_ACTION_RECEIPT_DIR === undefined) delete process.env.NEURO_ACTION_RECEIPT_DIR; else process.env.NEURO_ACTION_RECEIPT_DIR = previousEnv.NEURO_ACTION_RECEIPT_DIR;
+  if (previousEnv.NK1_TEST_CAMERA_MARKER === undefined) delete process.env.NK1_TEST_CAMERA_MARKER; else process.env.NK1_TEST_CAMERA_MARKER = previousEnv.NK1_TEST_CAMERA_MARKER;
   await rm(dir, { recursive: true, force: true });
   await rm(semanticDir, { recursive: true, force: true });
 }
