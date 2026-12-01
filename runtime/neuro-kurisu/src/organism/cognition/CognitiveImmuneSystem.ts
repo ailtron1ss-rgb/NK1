@@ -125,18 +125,18 @@ function restoreHealth(raw?:Partial<CognitiveHealthState>):CognitiveHealthState 
       occurrences:Math.max(1,finiteCount(s.occurrences,1_000_000)),
       firstSeenAt:Math.max(0,finiteNumber(s.firstSeenAt,0)),
       lastSeenAt:Math.max(0,finiteNumber(s.lastSeenAt,0)),
-      recoveredAt:s.recoveredAt==null?undefined:Math.max(0,finiteNumber(s.recoveredAt,0)),
+      ...(s.recoveredAt==null?{}:{recoveredAt:Math.max(0,finiteNumber(s.recoveredAt,0))}),
       reason:String(s.reason??'').slice(0,240),
       recommendedAction:String(s.recommendedAction??'').slice(0,180),
       evidenceRefs:Array.isArray(s.evidenceRefs)
         ?Array.from(new Set(s.evidenceRefs.map((v:any)=>String(v).slice(0,180)).filter(Boolean))).slice(0,12)
         :[],
-      review:s.review&&typeof s.review==='object'?{
+      ...(s.review&&typeof s.review==='object'?{review:{
         verdict:['confirmed','false-positive','recovered'].includes(s.review.verdict)?s.review.verdict:'confirmed',
         reviewer:String(s.review.reviewer??'').slice(0,80),
-        evidenceRef:s.review.evidenceRef?String(s.review.evidenceRef).slice(0,160):undefined,
+        ...(s.review.evidenceRef?{evidenceRef:String(s.review.evidenceRef).slice(0,160)}:{}),
         at:Math.max(0,finiteNumber(s.review.at,0))
-      }:undefined
+      }}:{})
     })).filter((s:any)=>Boolean(s.id));
   const samples=(Array.isArray(r.samples)?r.samples:[]).slice(-64)
     .filter((s:any)=>s&&typeof s==='object'&&!Array.isArray(s))
@@ -169,8 +169,8 @@ function restoreHealth(raw?:Partial<CognitiveHealthState>):CognitiveHealthState 
       evidenceRefs:Array.isArray(e.evidenceRefs)
         ?Array.from(new Set(e.evidenceRefs.map((v:any)=>String(v).slice(0,180)).filter(Boolean))).slice(0,12)
         :[],
-      reviewer:e.reviewer?String(e.reviewer).slice(0,80):undefined,
-      evidenceRef:e.evidenceRef?String(e.evidenceRef).slice(0,160):undefined
+      ...(e.reviewer?{reviewer:String(e.reviewer).slice(0,80)}:{}),
+      ...(e.evidenceRef?{evidenceRef:String(e.evidenceRef).slice(0,160)}:{})
     })).filter((e:any)=>Boolean(e.id&&e.signalId));
   const streaks=(rawValue:any)=>Object.fromEntries(HEALTH_METRICS.map(k=>[
     k,finiteCount(rawValue?.[k],128)
@@ -364,7 +364,8 @@ export class CognitiveImmuneSystem {
       events.unshift({
         id:randomUUID(),type,tick,at,signalId:signal.id,metric:signal.metric,
         severity:signal.severity,evidenceRefs:(signal.evidenceRefs??[]).slice(0,12),
-        reviewer:review?.reviewer,evidenceRef:review?.evidenceRef
+        ...(review?.reviewer?{reviewer:review.reviewer}:{}),
+        ...(review?.evidenceRef?{evidenceRef:review.evidenceRef}:{})
       });
       if(events.length>128)events.length=128;
     };
@@ -449,7 +450,11 @@ export class CognitiveImmuneSystem {
     const signal=this.state.health.signals.find(s=>s.id===id);
     if(!signal||!['open','acknowledged'].includes(signal.status))return false;
     const at=Date.now();
-    signal.review={verdict,reviewer:cleanReviewer,evidenceRef:evidenceRef?String(evidenceRef).slice(0,160):undefined,at};
+    signal.review={
+      verdict,reviewer:cleanReviewer,
+      ...(evidenceRef?{evidenceRef:String(evidenceRef).slice(0,160)}:{}),
+      at
+    };
     signal.status=verdict==='false-positive'?'dismissed':verdict==='recovered'?'recovered':'acknowledged';
     if(verdict==='recovered')signal.recoveredAt=at;
     const type:CognitiveHealthEventType=verdict==='false-positive'?'signal-dismissed'
@@ -457,7 +462,8 @@ export class CognitiveImmuneSystem {
     this.state.health.events=[
       {id:randomUUID(),type,tick:this.state.health.lastTick,at,signalId:signal.id,
         metric:signal.metric,severity:signal.severity,evidenceRefs:(signal.evidenceRefs??[]).slice(0,12),
-        reviewer:cleanReviewer,evidenceRef:evidenceRef?String(evidenceRef).slice(0,160):undefined},
+        reviewer:cleanReviewer,
+        ...(evidenceRef?{evidenceRef:String(evidenceRef).slice(0,160)}:{})},
       ...this.state.health.events
     ].slice(0,128);
     return true;
