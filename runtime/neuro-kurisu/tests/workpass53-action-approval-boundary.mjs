@@ -136,6 +136,7 @@ assert.equal((await families.requestToolApproval('http.research.probe.nomega-reg
     id: 'fixture.internal.preview',
     capability: 'local.metadata.preview',
     destructive: false,
+    requiresIdempotencyKey: true,
     projectAllowed: true,
     execute: async () => ({ preview: true }),
   });
@@ -143,6 +144,8 @@ assert.equal((await families.requestToolApproval('http.research.probe.nomega-reg
   assert.equal(safeEntry.permissionClass, 'none');
   assert.equal(safeEntry.requiresApproval, false,
     'ordinary unclassified read-only helpers remain usable without an approval prompt');
+  const safeResult=await safe.executeTool('fixture.internal.preview',{},'read-only idempotent preview',{idempotencyKey:'read-only-preview-1'});
+  assert.equal(safeResult.ok,true,'a read-only preview may require durable replay protection without requiring host approval');
 }
 
 {
@@ -205,15 +208,48 @@ assert.equal((await families.requestToolApproval('http.research.probe.nomega-reg
     execute: async () => { executions += 1; return { updated: true }; },
   });
   const descriptor = idempotentOnly.listTools().find(tool => tool.id === 'catalog.update');
-  assert.equal(descriptor.permissionClass, 'none',
-    'durable idempotency is a replay-safety contract, not an approval class');
-  assert.equal(descriptor.requiresApproval, false);
-  const result = await idempotentOnly.executeTool(
-    'catalog.update', { key: 'valid-key' }, 'idempotent update',
+  assert.equal(descriptor.permissionClass, 'system',
+    'write/update tokens on an opaque provider tool must default to system approval even when destructive is falsely/loosely declared false');
+  assert.equal(descriptor.requiresApproval, true);
+  const blocked = await idempotentOnly.executeTool(
+    'catalog.update', { key: 'valid-key' }, 'idempotent update without approval',
     { idempotencyKey: 'catalog-update-001' },
+  );
+  assert.equal(blocked.outcomeClass, 'approval-required');
+  assert.equal(executions, 0, 'durable idempotency must not substitute for user approval');
+
+  const ticket = await idempotentOnly.requestToolApproval(
+    'catalog.update', { key: 'valid-key' }, 'approve catalog mutation', {}, 'execute',
+  );
+  assert.equal(ticket.created, true);
+  assert.equal(ticket.request.permissionClass, 'system');
+  assert.equal((await idempotentOnly.resolveToolApproval(ticket.request.id, true)).ok, true);
+  const result = await idempotentOnly.executeTool(
+    'catalog.update', { key: 'valid-key' }, 'approved idempotent update',
+    { idempotencyKey: 'catalog-update-001', approvalId: ticket.request.id },
   );
   assert.equal(result.ok, true);
   assert.equal(executions, 1);
+}
+
+{
+  const opaqueMutation = new ActionGateway({ live: true });
+  opaqueMutation.setExecutionLedgerPersister(async () => {});
+  let sideEffects = 0;
+  opaqueMutation.registerTool({
+    id: 'vendor.bridge.commit',
+    capability: 'provider.custom.operation',
+    destructive: false,
+    requiresIdempotencyKey: true,
+    execute: async () => { sideEffects += 1; return { committed: true }; },
+  });
+  const row=opaqueMutation.listTools().find(tool=>tool.id==='vendor.bridge.commit');
+  assert.equal(row.permissionClass,'system',
+    'an opaque identifier cannot suppress approval when its operation is side-effecting');
+  assert.equal(row.requiresApproval,true);
+  const refused=await opaqueMutation.executeTool('vendor.bridge.commit',{target:'resource-9'},'no ticket',{idempotencyKey:'vendor-commit-9'});
+  assert.equal(refused.outcomeClass,'approval-required');
+  assert.equal(sideEffects,0,'no executor entry is permitted without a system approval ticket');
 }
 
 {
