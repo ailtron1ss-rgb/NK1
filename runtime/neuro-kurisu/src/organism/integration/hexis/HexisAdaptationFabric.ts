@@ -126,6 +126,10 @@ export interface HexisOutboxEntry {
     createdAt: number;
     updatedAt: number;
     publishedAt?: number;
+    /** Bearer capability issued for the currently active publisher lease. */
+    leaseToken?: string;
+    /** A claim may be acknowledged only before this deadline. */
+    leaseExpiresAt?: number;
     lastError?: string;
 }
 export interface HexisConnectorPolicy {
@@ -198,6 +202,10 @@ const HEXIS_POLICY_MAX_ENTRIES = 256;
 const HEXIS_POLICY_MAX_TARGETS = 256;
 const HEXIS_POLICY_MAX_WINDOW_MS = 31_536_000_000;
 const HEXIS_POLICY_MAX_RATE = 1_000_000;
+const HEXIS_OUTBOX_DEFAULT_LEASE_MS = 30_000;
+const HEXIS_OUTBOX_MIN_LEASE_MS = 1_000;
+const HEXIS_OUTBOX_MAX_LEASE_MS = 300_000;
+const HEXIS_OUTBOX_LEGACY_LEASE_GRACE_MS = 60_000;
 
 function isHexisPolicyRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -405,6 +413,14 @@ function isHexisHmxStage(value: unknown): value is HexisHmxStage {
 }
 function isHexisOutboxEntry(value: unknown): value is HexisOutboxEntry {
     if (!isHexisPolicyRecord(value)) return false;
+    const hasLeaseToken = value.leaseToken !== undefined;
+    const hasLeaseExpiry = value.leaseExpiresAt !== undefined;
+    if (hasLeaseToken !== hasLeaseExpiry) return false;
+    if (hasLeaseToken && (
+        !isHexisSafeText(value.leaseToken, 128) ||
+        !isHexisTime(value.leaseExpiresAt) ||
+        value.status !== 'publishing'
+    )) return false;
     return isHexisSafeText(value.id, 128) && isHexisSafeText(value.idempotencyKey, 160) &&
         isHexisSafeText(value.kind, 128) && isHexisSafeText(value.channel, 128) &&
         Object.prototype.hasOwnProperty.call(value, 'payload') &&
@@ -657,20 +673,71 @@ export class HexisAdaptationFabric {
         }
         const at = nowMs(); const entry: HexisOutboxEntry = { id: randomUUID(), idempotencyKey, kind, channel, payload: structuredClone(input.payload), status: 'pending', attempts: 0, createdAt: at, updatedAt: at }; this.state.outbox.push(entry); this.state.outbox = this.state.outbox.slice(-512); this.state.metrics.outboxQueued += 1; return structuredClone(entry);
     }
-    claimOutbox(id: string): HexisOutboxEntry | null { const entry = this.state.outbox.find((x) => x.id === id && x.status === 'pending'); if (!entry)
-        return null; entry.status = 'publishing'; entry.attempts += 1; entry.updatedAt = nowMs(); return structuredClone(entry); }
-    ackOutbox(id: string, published: boolean, error?: string): HexisOutboxEntry | null { const entry = this.state.outbox.find((x) => x.id === id); if (!entry)
-        return null; entry.status = published ? 'published' : (entry.attempts >= 3 ? 'failed' : 'pending'); entry.updatedAt = nowMs(); if (published) {
-        entry.publishedAt = entry.updatedAt;
-        this.state.metrics.outboxPublished += 1;
-    } if (error)
-        entry.lastError = String(error).slice(0, 500); return structuredClone(entry); }
-    reclaimOutbox(maxAgeMs = 60000): number { const cutoff = nowMs() - Math.max(1000, maxAgeMs); let count = 0; for (const entry of this.state.outbox)
-        if (entry.status === 'publishing' && entry.updatedAt < cutoff) {
+    claimOutbox(id: string, leaseMs = HEXIS_OUTBOX_DEFAULT_LEASE_MS): HexisOutboxEntry | null {
+        if (!Number.isSafeInteger(leaseMs) || leaseMs < HEXIS_OUTBOX_MIN_LEASE_MS || leaseMs > HEXIS_OUTBOX_MAX_LEASE_MS) {
+            throw new RangeError(`outbox-lease-duration-invalid:${leaseMs}`);
+        }
+        const entry = this.state.outbox.find((row) => row.id === id);
+        if (!entry || entry.status === 'published' || entry.status === 'failed') return null;
+        const at = nowMs();
+        if (entry.status === 'publishing') {
+            const activeLease = entry.leaseExpiresAt !== undefined && entry.leaseExpiresAt > at;
+            // Old snapshots predate lease tokens. Give a legacy claim its full
+            // grace period before allowing another worker to take ownership.
+            const activeLegacyClaim = entry.leaseExpiresAt === undefined &&
+                entry.updatedAt > at - HEXIS_OUTBOX_LEGACY_LEASE_GRACE_MS;
+            if (activeLease || activeLegacyClaim) return null;
+        }
+        if (entry.attempts >= 3) {
+            entry.status = 'failed';
+            delete entry.leaseToken;
+            delete entry.leaseExpiresAt;
+            entry.updatedAt = at;
+            return null;
+        }
+        entry.status = 'publishing';
+        entry.attempts += 1;
+        entry.updatedAt = at;
+        entry.leaseToken = randomUUID();
+        entry.leaseExpiresAt = at + leaseMs;
+        return structuredClone(entry);
+    }
+    ackOutbox(id: string, leaseToken: string, published: boolean, error?: string): HexisOutboxEntry | null {
+        const entry = this.state.outbox.find((row) => row.id === id);
+        const at = nowMs();
+        if (!entry || entry.status !== 'publishing' || !entry.leaseToken ||
+            !entry.leaseExpiresAt || entry.leaseExpiresAt <= at ||
+            typeof leaseToken !== 'string' || entry.leaseToken !== leaseToken) return null;
+        delete entry.leaseToken;
+        delete entry.leaseExpiresAt;
+        entry.status = published ? 'published' : (entry.attempts >= 3 ? 'failed' : 'pending');
+        entry.updatedAt = at;
+        if (published) {
+            entry.publishedAt = at;
+            delete entry.lastError;
+            this.state.metrics.outboxPublished += 1;
+        }
+        else if (error) entry.lastError = String(error).slice(0, 500);
+        return structuredClone(entry);
+    }
+    reclaimOutbox(maxAgeMs = 60000): number {
+        const at = nowMs();
+        const cutoff = at - Math.max(1000, Math.min(86_400_000, maxAgeMs));
+        let count = 0;
+        for (const entry of this.state.outbox) {
+            if (entry.status !== 'publishing') continue;
+            const expiredLease = entry.leaseExpiresAt !== undefined
+                ? entry.leaseExpiresAt <= at
+                : entry.updatedAt < cutoff;
+            if (!expiredLease) continue;
             entry.status = entry.attempts >= 3 ? 'failed' : 'pending';
-            entry.updatedAt = nowMs();
+            delete entry.leaseToken;
+            delete entry.leaseExpiresAt;
+            entry.updatedAt = at;
             count += 1;
-        } return count; }
+        }
+        return count;
+    }
     grantConnectorPolicy(input: {
         connectorId: string;
         actionKind: string;
