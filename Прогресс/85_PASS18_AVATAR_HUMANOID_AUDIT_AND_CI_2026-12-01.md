@@ -4,7 +4,8 @@
 Ветка сборки: `revival/assembly`  
 Исходная ветка: `workpass70-source`  
 Исходный head: `cae8d1bc88285a8cf4d06bcddf5a9ff0dcd6438d`  
-Head PASS18: `57cfb7383aa8948a63a4f6aa9cc671e8ec03bd7b`
+Code head PASS18 (проверен CI): `57cfb7383aa8948a63a4f6aa9cc671e8ec03bd7b`  
+Последний head ветки после записи отчётов: `fc4bfea21ae78540cb0082974a1d7ef2802a821c`
 
 ## Дефект, подтверждённый красным прогоном
 
@@ -64,11 +65,18 @@ Secondary hair/garment/sleeve/neural-fiber classification не менялась.
   - resolved=2;
   - strict check — PASS.
 
-На момент фиксации этого отчёта full application UI browser smoke, run #671 (`46584778574`), ещё выполнялся на том же head. Он уже прошёл install dependencies и Chromium setup; выполнялся шаг launch/verify full UI. Успех по нему здесь не заявляется.
+- **NK1 full application UI browser smoke**, run #671 (`46584778574`): `completed / success`.
+  - App и Runtime dependencies, Chromium, запуск полного prototype и загрузка скриншотов/отчёта — success;
+  - маркеры `NK1_FULL_APP_UI_BROWSER_SMOKE=PASS` и `NK1_AVATAR_3D_WEBGL_SMOKE=PASS`;
+  - 53 проверки для desktop (1440×1000) и mobile (390×844);
+  - page errors, console errors, shader errors, failed requests/responses — 0; WebGL `glError=0`;
+  - оговорка: отчёт выставил `visualCompletionVerified=false`. Поэтому успешный browser smoke не равен подтверждению полной визуальной завершённости/безупречной компоновки.
 
 ## Текущее состояние сборки
 
-- `revival/assembly` впереди `workpass70-source` на 62 commit, позади на 0; compare показывает 48 изменённых путей.
+- На проверенном code head `57cfb7383aa8948a63a4f6aa9cc671e8ec03bd7b` все перечисленные целевые workflows завершились success.
+- После добавления PASS18 отчёта и ledger текущий branch head: `fc4bfea21ae78540cb0082974a1d7ef2802a821c`.
+- `revival/assembly` впереди `workpass70-source` на 64 commit, позади на 0; compare показывает 50 изменённых путей.
 - PR #1246 остаётся open/draft, mergeable; не слит.
 - `workpass70-source` не изменялась.
 - Release не создан.
