@@ -7,6 +7,7 @@ on:
       - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
       - "runtime/neuro-kurisu/src/organism/integration/neko/NekoPluginManifestPolicyRegistry.ts"
       - "runtime/neuro-kurisu/tests/workpass53-action-approval-boundary.mjs"
+      - "runtime/neuro-kurisu/tests/action-gateway-idempotency-workpass37.mjs"
       - "runtime/neuro-kurisu/tests/neko-plugin-manifest-policy.mjs"
       - "runtime/neuro-kurisu/package.json"
       - ".github/workflows/nk1-security-governance-hardening.yml"
@@ -15,6 +16,7 @@ on:
     paths:
       - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
       - "runtime/neuro-kurisu/tests/workpass53-action-approval-boundary.mjs"
+      - "runtime/neuro-kurisu/tests/action-gateway-idempotency-workpass37.mjs"
       - "runtime/neuro-kurisu/tests/neko-plugin-manifest-policy.mjs"
       - "runtime/neuro-kurisu/package.json"
       - "runtime/neuro-kurisu/package-lock.json"
@@ -46,5 +48,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify opaque high-risk tools require system approval and destructive plugin manifests cannot opt out
         run: npm run test:security-governance-hardening
+      - name: Exercise ActionGateway idempotency, exact decision binding and reafference
+        run: npm run test:action-gateway-idempotency-workpass37
       - name: Runtime typecheck
         run: npm run typecheck
