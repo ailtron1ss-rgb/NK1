@@ -2972,13 +2972,72 @@ async function shutdown() {
     if (shuttingDown)
         return;
     shuttingDown = true;
-    if (runtimeReady)
-        await runtime.core.endTemporalSession('shutdown', true).catch(() => { });
-    await runtime.flush().catch(() => { });
-    runtime.stop();
-    await lock.release().catch(() => { });
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 3000).unref();
+    const failures = [];
+    const captureFailure = (stage, error) => {
+        failures.push({ stage, error });
+        console.error(`[Neuro-Kurisu] shutdown ${stage} failed:`, error?.stack || error);
+    };
+
+    // Stop accepting new requests first. Existing handlers are allowed to finish
+    // before Runtime begins draining its cognitive and persistence queues.
+    const serverClosed = new Promise(resolve => {
+        server.close(error => resolve(error ?? null));
+    });
+    server.closeIdleConnections?.();
+    const drainTimeoutMs = Math.max(1_000, Math.min(30_000, Number(process.env.NEURO_SERVER_DRAIN_TIMEOUT_MS || 10_000)));
+    let drainTimer;
+    const drainResult = await Promise.race([
+        serverClosed.then(error => ({ kind: 'closed', error })),
+        new Promise(resolve => {
+            drainTimer = setTimeout(() => resolve({ kind: 'timeout' }), drainTimeoutMs);
+        }),
+    ]);
+    if (drainTimer)
+        clearTimeout(drainTimer);
+    if (drainResult.kind === 'timeout') {
+        captureFailure('http-drain', new Error(`server-http-drain-timeout:${drainTimeoutMs}`));
+        // Active requests get a bounded grace period. A timeout is reported as
+        // partial shutdown even when forced connection closure then succeeds.
+        server.closeAllConnections?.();
+        const closeError = await serverClosed;
+        if (closeError)
+            captureFailure('http-close', closeError);
+    }
+    else if (drainResult.error) {
+        captureFailure('http-close', drainResult.error);
+    }
+
+    if (runtimeReady) {
+        try {
+            await runtime.core.endTemporalSession('shutdown', true);
+        }
+        catch (error) {
+            captureFailure('temporal-session', error);
+        }
+    }
+    // stop() owns the complete Core/world/sidecar/continuity durability receipt.
+    // It must finish before the process lock is released or the process can exit.
+    try {
+        await runtime.stop();
+    }
+    catch (error) {
+        captureFailure('runtime-stop', error);
+    }
+    try {
+        await lock.release();
+    }
+    catch (error) {
+        captureFailure('process-lock-release', error);
+    }
+
+    if (failures.length) {
+        process.exitCode = 1;
+        console.error('[Neuro-Kurisu] shutdown partial; process exit is non-zero:', failures.map(item => item.stage).join(','));
+    }
+    else {
+        process.exitCode = 0;
+        console.log('SERVER_SHUTDOWN_DURABLE=PASS');
+    }
 }
 process.on('SIGINT', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());
