@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { access, chmod, mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { inspectCameraFile } from '../src/organism/body/CameraEvidenceProcessor.ts';
 import { OrganismRuntime } from '../src/organism/core/OrganismRuntime.ts';
 import { MemoryStateStore } from '../src/organism/persistence/MemoryStateStore.ts';
@@ -116,7 +116,7 @@ try {
 
   const captured = await rtBackend.captureCamera(0, false, { ...cameraOptions, approvalId: approval.request.id });
   assert.equal(captured.ok, true);
-  assert.ok(await access(cameraMarker)); 
+  assert.equal(await readFile(cameraMarker, 'utf8'), 'ran');
   assert.equal(captured.semanticVision, true);
   assert.equal(captured.semanticBackend, 'test-vision');
   assert.equal(rtBackend.core.cameraEvidenceSnapshot().semanticFrames, 1);
