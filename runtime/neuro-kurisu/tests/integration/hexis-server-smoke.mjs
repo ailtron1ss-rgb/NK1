@@ -195,10 +195,59 @@ try {
   if (conflictResponse.status !== 409 || conflict.error !== 'idempotency-key-conflict') throw new Error('hexis-outbox-idempotency-conflict');
   const missingKeyResponse = await post('/api/organism/integration/hexis/outbox/enqueue', { idempotencyKey: '', kind: 'notify', channel: 'telegram', payload: { text: 'invalid' } });
   if (missingKeyResponse.status !== 400) throw new Error('hexis-outbox-missing-idempotency-key');
-  const claim = await (await post('/api/organism/integration/hexis/outbox/claim', { id: out.result.id })).json();
-  if (!claim.ok || claim.result?.status !== 'publishing') throw new Error('hexis-outbox-claim');
-  const ack = await (await post('/api/organism/integration/hexis/outbox/ack', { id: out.result.id, published: true })).json();
-  if (!ack.ok || ack.result?.status !== 'published') throw new Error('hexis-outbox-ack');
+  const claimResponse = await post('/api/organism/integration/hexis/outbox/claim', { id: out.result.id, leaseMs: 10_000 });
+  const claim = await claimResponse.json();
+  if (claimResponse.status !== 200 || !claim.ok || claim.result?.status !== 'publishing' || !claim.result?.leaseToken) {
+    throw new Error('hexis-outbox-claim:' + JSON.stringify(claim));
+  }
+  const visibleOutbox = await (await fetch(base + '/api/organism/integration/hexis/outbox')).json();
+  const visibleClaim = visibleOutbox.outbox?.find(entry => entry.id === out.result.id);
+  if (!visibleClaim || Object.hasOwn(visibleClaim, 'leaseToken')) throw new Error('hexis-outbox-list-must-redact-lease-token');
+  const duplicateClaim = await post('/api/organism/integration/hexis/outbox/claim', { id: out.result.id, leaseMs: 10_000 });
+  if (duplicateClaim.status !== 409) throw new Error('hexis-outbox-active-lease-must-have-single-owner');
+  const missingLeaseAck = await post('/api/organism/integration/hexis/outbox/ack', { id: out.result.id, published: true });
+  if (missingLeaseAck.status !== 400) throw new Error('hexis-outbox-ack-requires-lease-token');
+  const wrongLeaseAck = await post('/api/organism/integration/hexis/outbox/ack', { id: out.result.id, leaseToken: 'wrong-worker-token', published: true });
+  if (wrongLeaseAck.status !== 409) throw new Error('hexis-outbox-ack-rejects-non-owner');
+  const ackResponse = await post('/api/organism/integration/hexis/outbox/ack', {
+    id: out.result.id, leaseToken: claim.result.leaseToken, published: true,
+  });
+  const ack = await ackResponse.json();
+  if (ackResponse.status !== 200 || !ack.ok || ack.result?.status !== 'published' ||
+      ack.result?.leaseToken !== undefined || ack.result?.leaseExpiresAt !== undefined) {
+    throw new Error('hexis-outbox-ack:' + JSON.stringify(ack));
+  }
+
+  const expiringOut = await (await post('/api/organism/integration/hexis/outbox/enqueue', {
+    idempotencyKey: 'server-smoke-hexis-expiring', kind: 'notify', channel: 'telegram', payload: { text: 'expired-lease' },
+  })).json();
+  const expiringClaimResponse = await post('/api/organism/integration/hexis/outbox/claim', { id: expiringOut.result.id, leaseMs: 1_000 });
+  const expiringClaim = await expiringClaimResponse.json();
+  if (expiringClaimResponse.status !== 200 || !expiringClaim.ok || !expiringClaim.result?.leaseToken) {
+    throw new Error('hexis-outbox-expiring-claim:' + JSON.stringify(expiringClaim));
+  }
+  await new Promise(resolve => setTimeout(resolve, 1_050));
+  const expiredAck = await post('/api/organism/integration/hexis/outbox/ack', {
+    id: expiringOut.result.id, leaseToken: expiringClaim.result.leaseToken, published: true,
+  });
+  if (expiredAck.status !== 409) throw new Error('hexis-outbox-expired-lease-ack-must-be-rejected');
+  const reclaimResponse = await post('/api/organism/integration/hexis/outbox/reclaim', { maxAgeMs: 1_000 });
+  const reclaim = await reclaimResponse.json();
+  if (reclaimResponse.status !== 200 || reclaim.reclaimed !== 1) throw new Error('hexis-outbox-expired-lease-reclaim:' + JSON.stringify(reclaim));
+  const reclaimedClaimResponse = await post('/api/organism/integration/hexis/outbox/claim', { id: expiringOut.result.id, leaseMs: 10_000 });
+  const reclaimedClaim = await reclaimedClaimResponse.json();
+  if (reclaimedClaimResponse.status !== 200 || !reclaimedClaim.ok ||
+      reclaimedClaim.result?.leaseToken === expiringClaim.result.leaseToken) {
+    throw new Error('hexis-outbox-reclaim-must-rotate-lease-token');
+  }
+  const staleLeaseAck = await post('/api/organism/integration/hexis/outbox/ack', {
+    id: expiringOut.result.id, leaseToken: expiringClaim.result.leaseToken, published: true,
+  });
+  if (staleLeaseAck.status !== 409) throw new Error('hexis-outbox-stale-lease-cannot-ack-new-claim');
+  const reclaimedAckResponse = await post('/api/organism/integration/hexis/outbox/ack', {
+    id: expiringOut.result.id, leaseToken: reclaimedClaim.result.leaseToken, published: true,
+  });
+  if (reclaimedAckResponse.status !== 200) throw new Error('hexis-outbox-reclaimed-lease-ack');
 
   // Concurrent independent writes must share the Runtime mutation queue and
   // both survive the checkpoint/restart boundary.
@@ -217,12 +266,21 @@ try {
   }
   const concurrentOutboxIds = concurrentOutboxResults.map(result => result.body.result.id);
   if (new Set(concurrentOutboxIds).size !== 2) throw new Error('hexis-concurrent-outbox-identities-must-be-distinct');
+  const persistedLeaseOut = await (await post('/api/organism/integration/hexis/outbox/enqueue', {
+    idempotencyKey: 'server-smoke-hexis-persisted-lease', kind: 'notify', channel: 'telegram', payload: { text: 'persisted-lease' },
+  })).json();
+  const persistedLeaseClaim = await (await post('/api/organism/integration/hexis/outbox/claim', {
+    id: persistedLeaseOut.result.id, leaseMs: 10_000,
+  })).json();
+  if (!persistedLeaseClaim.ok || !persistedLeaseClaim.result?.leaseToken) throw new Error('hexis-persisted-lease-claim');
   const beforeConcurrentRestart = await (await fetch(base + '/api/organism/integration/hexis/outbox')).json();
-  for (const id of concurrentOutboxIds) {
+  for (const id of [...concurrentOutboxIds, persistedLeaseOut.result.id]) {
     if (!beforeConcurrentRestart.ok || !beforeConcurrentRestart.outbox?.some(entry => entry.id === id)) {
       throw new Error('hexis-concurrent-outbox-missing-before-restart:' + id);
     }
   }
+  const listedPersistedLease = beforeConcurrentRestart.outbox.find(entry => entry.id === persistedLeaseOut.result.id);
+  if (Object.hasOwn(listedPersistedLease, 'leaseToken')) throw new Error('hexis-outbox-list-leaks-persisted-lease-token');
 
   await stopChild(restartedChild);
   restartedChild = null;
@@ -241,12 +299,22 @@ try {
   }
   if (!concurrentRestartReady) throw new Error('hexis-concurrent-restart-not-ready:' + restartedOutput.slice(-1200));
   const afterConcurrentRestart = await (await fetch(base + '/api/organism/integration/hexis/outbox')).json();
-  for (const id of concurrentOutboxIds) {
+  for (const id of [...concurrentOutboxIds, persistedLeaseOut.result.id]) {
     if (!afterConcurrentRestart.ok || !afterConcurrentRestart.outbox?.some(entry => entry.id === id)) {
       throw new Error('hexis-concurrent-outbox-lost-after-restart:' + id);
     }
   }
+  const persistedLeaseAckResponse = await post('/api/organism/integration/hexis/outbox/ack', {
+    id: persistedLeaseOut.result.id,
+    leaseToken: persistedLeaseClaim.result.leaseToken,
+    published: true,
+  });
+  const persistedLeaseAck = await persistedLeaseAckResponse.json();
+  if (persistedLeaseAckResponse.status !== 200 || persistedLeaseAck.result?.status !== 'published') {
+    throw new Error('hexis-persisted-lease-ack-after-restart:' + JSON.stringify(persistedLeaseAck));
+  }
   console.log('HEXIS_CONCURRENT_OUTBOX=PASS');
+  console.log('HEXIS_OUTBOX_LEASE=PASS');
   console.log('HEXIS_SERVER_SMOKE=PASS');
 } finally {
   // Both server processes must be fully reaped before deleting their shared
