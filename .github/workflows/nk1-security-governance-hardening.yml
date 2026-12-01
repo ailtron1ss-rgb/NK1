@@ -5,6 +5,7 @@ on:
     branches: [workpass70-source]
     paths:
       - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
       - "runtime/neuro-kurisu/src/organism/integration/neko/NekoPluginManifestPolicyRegistry.ts"
       - "runtime/neuro-kurisu/tests/workpass53-action-approval-boundary.mjs"
       - "runtime/neuro-kurisu/tests/action-gateway-idempotency-workpass37.mjs"
@@ -15,6 +16,7 @@ on:
     branches: [revival/assembly]
     paths:
       - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
       - "runtime/neuro-kurisu/tests/workpass53-action-approval-boundary.mjs"
       - "runtime/neuro-kurisu/tests/action-gateway-idempotency-workpass37.mjs"
       - "runtime/neuro-kurisu/tests/neko-plugin-manifest-policy.mjs"
