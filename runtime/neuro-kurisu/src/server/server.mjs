@@ -420,7 +420,7 @@ const runtime = new OrganismRuntime({
     ...(COMPOUND_REPAIR_REVISION ? { compoundRepairRevision: COMPOUND_REPAIR_REVISION } : {}),
 });
 let runtimeReady = false;
-const willSdk = new WillSdkFacade({ step: (message, options) => runtime.step(message, options), snapshot: () => runtime.core.snapshot(), flush: () => runtime.core.flush(), exportWillPma: () => runtime.core.exportWillPma(), validateWillPma: (pma) => runtime.core.validateWillPma(pma) }, { enqueue: (input) => runtime.core.willEnqueueEnvelope(input), ack: (input) => runtime.core.willAckEnvelope(input), searchText: (text, k) => runtime.core.willSearchVector(text, k), benchmarkVectorIndex: (queries, k, ef) => runtime.core.willBenchmarkVectorIndex(queries, k, ef), diagnostics: () => runtime.core.willIntegrationDiagnostics() }, 'kurisu');
+const willSdk = new WillSdkFacade({ step: (message, options) => runtime.step(message, options), snapshot: () => runtime.core.snapshot(), flush: () => runtime.flushState(), exportWillPma: () => runtime.core.exportWillPma(), validateWillPma: (pma) => runtime.core.validateWillPma(pma) }, { enqueue: (input) => runtime.core.willEnqueueEnvelope(input), ack: (input) => runtime.core.willAckEnvelope(input), searchText: (text, k) => runtime.core.willSearchVector(text, k), benchmarkVectorIndex: (queries, k, ef) => runtime.core.willBenchmarkVectorIndex(queries, k, ef), diagnostics: () => runtime.core.willIntegrationDiagnostics() }, 'kurisu');
 const willMcp = new WillMcpJsonRpcServer(willSdk);
 const willChannels = new WillChannelAdapter({ enqueue: (input) => runtime.core.willEnqueueEnvelope(input), ack: (input) => runtime.core.willAckEnvelope(input), searchText: (text, k) => runtime.core.willSearchVector(text, k), benchmarkVectorIndex: (queries, k, ef) => runtime.core.willBenchmarkVectorIndex(queries, k, ef), diagnostics: () => runtime.core.willIntegrationDiagnostics() });
 function json(res, status, body) {
@@ -1118,7 +1118,7 @@ async function routeInner(req, res) {
         if (req.method === 'GET' && url.pathname === '/api/organism/will/pma') {
             try {
                 const pma = runtime.core.exportWillPma();
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, pma });
             }
             catch (error) {
@@ -1129,7 +1129,7 @@ async function routeInner(req, res) {
             try {
                 const input = await body(req);
                 const validation = runtime.core.validateWillPma(input?.pma ?? input);
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, validation });
             }
             catch (error) {
@@ -1140,13 +1140,13 @@ async function routeInner(req, res) {
             try {
                 const input = await body(req);
                 const envelope = runtime.core.willEnqueueEnvelope(input);
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, envelope, diagnostics: runtime.core.willIntegrationDiagnostics() });
             }
             catch (error) {
                 const code = String(error?.code ?? '');
                 const status = code === 'transport-envelope-id-conflict' || code === 'transport-envelope-history-unknown' ? 409 : code === 'transport-queue-full' ? 503 : 400;
-                try { await runtime.core.flush(); } catch {}
+                try { await runtime.flushState(); } catch {}
                 return json(res, status, { ok: false, error: code || String(error?.message ?? error), message: String(error?.message ?? error), diagnostics: runtime.core.willIntegrationDiagnostics() });
             }
         }
@@ -1154,7 +1154,7 @@ async function routeInner(req, res) {
             try {
                 const input = await body(req);
                 const result = runtime.core.willAckEnvelopeDetailed(input);
-                await runtime.core.flush();
+                await runtime.flushState();
                 if (!result.ok) {
                     const status = result.error === 'transport-envelope-not-found' ? 404 : result.error === 'transport-ack-conflict' ? 409 : 400;
                     return json(res, status, { ...result, diagnostics: runtime.core.willIntegrationDiagnostics() });
@@ -1211,7 +1211,7 @@ async function routeInner(req, res) {
             else {
                 runtime.core.willOpenConversation({ id: String(input.id || `conv:${Date.now()}`), target: String(input.target || 'user'), completionCondition: String(input.completionCondition || 'reply-received'), expectedReplyType: String(input.expectedReplyType || 'text') });
             }
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, dossiers: runtime.core.willDossiers(), conversations: runtime.core.willConversations() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/web/validate') {
@@ -1237,10 +1237,10 @@ async function routeInner(req, res) {
             const correlationId=input.correlationId?String(input.correlationId):undefined;
             const actionInput={channel,target,payload:input.payload,...(correlationId?{correlationId}:{})};
             const approvalId=typeof input.approvalId==='string'?input.approvalId.slice(0,120):undefined;
-            const permission=await runtime.core.consumeDirectActionApproval('http.integration.outbound',actionInput,approvalId,{});
+            const permission=await runtime.consumeDirectActionApproval('http.integration.outbound',actionInput,approvalId,{});
             if(!permission.ok) {
                 if(!approvalId && permission.reason==='user-approval-required') {
-                    const approval=await runtime.core.requestActionToolApproval('http.integration.outbound',actionInput,`outbound-${channel}`,{},'direct');
+                    const approval=await runtime.requestActionToolApproval('http.integration.outbound',actionInput,`outbound-${channel}`,{},'direct');
                     return json(res,403,{ok:false,approvalRequired:true,error:permission.reason,approvalRequest:approval.request});
                 }
                 return json(res,403,{ok:false,error:permission.reason||'approval-invalid'});
@@ -1249,7 +1249,7 @@ async function routeInner(req, res) {
             if (!auth.allowed)
                 return json(res, 403, { ok: false, error: auth.reason, authorization: auth });
             const envelope = willChannels.outbound(channel, target, input.payload, correlationId);
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, envelope, authorization: auth });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/search') {
@@ -1262,7 +1262,7 @@ async function routeInner(req, res) {
             try {
                 const pma = runtime.core.exportWillPma();
                 runtime.core.luminaRecordChannel('ui');
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, pma });
             }
             catch (error) {
@@ -1274,7 +1274,7 @@ async function routeInner(req, res) {
                 const input = await body(req);
                 const validation = runtime.core.validateWillPma(input?.pma ?? input);
                 runtime.core.luminaRecordChannel('ui');
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, validation });
             }
             catch (error) {
@@ -1311,14 +1311,14 @@ async function routeInner(req, res) {
             const envelope = willChannels.inbound(inboundPayload);
             const result = { envelope };
             runtime.core.luminaCommitIdempotent(id, result);
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, replayed: false, result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/transport/replay') {
             const input = await body(req);
             const replay = runtime.core.willReplayTransport(Math.max(1, Math.min(64, Number(input.limit || 16))));
             runtime.core.luminaRecordChannel('ui');
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, replay, diagnostics: runtime.core.willIntegrationDiagnostics() });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/integrity') {
@@ -1338,13 +1338,13 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/letta/telemetry') {
             const input = await body(req);
             const telemetry = runtime.core.lettaSetTelemetryPolicy({ enabled: typeof input.enabled === 'boolean' ? input.enabled : undefined, localOnly: typeof input.localOnly === 'boolean' ? input.localOnly : undefined, redactSensitive: typeof input.redactSensitive === 'boolean' ? input.redactSensitive : undefined, exportAllowed: typeof input.exportAllowed === 'boolean' ? input.exportAllowed : undefined, retentionDays: Number.isFinite(Number(input.retentionDays)) ? Number(input.retentionDays) : undefined });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, telemetry });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/letta/review') {
             const input = await body(req);
             const row = runtime.core.lettaRecordArtifactReview({ kind: String(input.kind || 'generated-code'), source: String(input.source || 'operator-ui'), generatedBy: String(input.generatedBy || 'ChatGPT'), disclosure: String(input.disclosure || 'AI-assisted'), humanReviewed: input.humanReviewed === true, status: ['pending','approved','rejected'].includes(String(input.status)) ? String(input.status) : 'pending' });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, review: row });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/letta/review/decide') {
@@ -1353,7 +1353,7 @@ async function routeInner(req, res) {
             const result = runtime.core.lettaDecideArtifactReview(String(input.id || ''), decision, String(input.reason || 'operator decision'));
             if (!result.ok) return json(res, 409, result);
             const promotion = runtime.core.lettaCanPromoteArtifact(String(input.id || ''));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, result, promotion });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/hexis') {
@@ -1366,7 +1366,7 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/sync-memory') {
             const input = await body(req);
             const result = runtime.core.hexisSyncMemoryProjection(Math.max(1, Math.min(256, Number(input.limit || 96))));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, ...result, hexis: runtime.core.hexisDiagnostics() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/belief/revise') {
@@ -1388,7 +1388,7 @@ async function routeInner(req, res) {
                     context: input.context ? String(input.context) : undefined,
                     protectedBelief: Boolean(input.protectedBelief),
                 });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, result });
             }
             catch (error) {
@@ -1420,10 +1420,10 @@ async function routeInner(req, res) {
             }
             const result = runtime.core.hexisIngestEvidenceLineage(input);
             if (result.accepted) {
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, result });
             }
-            if (result.reason === 'source-trace-id-conflict') await runtime.core.flush();
+            if (result.reason === 'source-trace-id-conflict') await runtime.flushState();
             // Reusing an immutable trace ID with different provenance is a resource conflict.
             const status = hexisEvidenceHttpStatus(result.reason);
             return json(res, status, { ok: false, result });
@@ -1431,14 +1431,14 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/reviews/create') {
             const input = await body(req);
             const result = runtime.core.hexisCreateLearningReview();
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, review: result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/reviews/decide') {
             const input = await body(req);
             const decision = ['approve', 'correct', 'forget'].includes(String(input.decision)) ? String(input.decision) : 'approve';
             const result = runtime.core.hexisDecideLearningReview(String(input.reviewId || ''), String(input.itemId || ''), decision, input.correction ? String(input.correction) : undefined);
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: Boolean(result), result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/retention/propose') {
@@ -1446,7 +1446,7 @@ async function routeInner(req, res) {
             try {
                 const action = ['compress', 'archive', 'forget'].includes(String(input.action)) ? String(input.action) : 'compress';
                 const result = runtime.core.hexisProposeRetention(String(input.memoryId || ''), action, input.reason ? String(input.reason) : 'operator-review');
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, result.ok === false ? 404 : 200, { ok: result.ok, ...result });
             }
             catch (error) {
@@ -1481,7 +1481,7 @@ async function routeInner(req, res) {
             const input = await body(req, HMX_STAGE_MAX_BODY_BYTES);
             try {
                 const result = runtime.core.hexisStageHmx(input.document, input.intent || 'analysis', input.strategy || 'analysis_only');
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, stage: result });
             }
             catch (error) {
@@ -1495,7 +1495,7 @@ async function routeInner(req, res) {
             }
             const result = runtime.core.hexisDecideHmx(String(input.stagingId || ''), input.decision);
             if (!result) return json(res, 404, { ok: false, error: 'hmx-stage-not-found' });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, stage: result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/hmx/apply') {
@@ -1510,7 +1510,7 @@ async function routeInner(req, res) {
                     : 400;
                 return json(res, status, { ok: false, application, error: application.error });
             }
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, application });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/hexis/outbox') {
@@ -1520,7 +1520,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const result = runtime.core.hexisEnqueueOutbox({ idempotencyKey: String(input.idempotencyKey || ''), kind: String(input.kind || 'notify'), channel: String(input.channel || 'generic'), payload: input.payload });
-                await runtime.core.flush();
+                await runtime.flushState();
                 if (result && result.ok === false && result.error) return json(res, result.error === 'idempotency-key-conflict' ? 409 : 400, result);
                 return json(res, 200, { ok: true, result });
             }
@@ -1531,44 +1531,44 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/outbox/claim') {
             const input = await body(req);
             const result = runtime.core.hexisClaimOutbox(String(input.id || ''));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: Boolean(result), result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/outbox/ack') {
             const input = await body(req);
             const result = runtime.core.hexisAckOutbox(String(input.id || ''), input.published === true, input.error ? String(input.error) : undefined);
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: Boolean(result), result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/outbox/reclaim') {
             const input = await body(req);
             const result = runtime.core.hexisReclaimOutbox(Math.max(1000, Math.min(86400000, Number(input.maxAgeMs || 60000))));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, ...result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/policy') {
             const input = await body(req);
             const result = runtime.core.hexisGrantConnectorPolicy({ connectorId: String(input.connectorId || ''), actionKind: String(input.actionKind || ''), contexts: Array.isArray(input.contexts) ? input.contexts.map(String) : ['chat'], allowAutonomous: Boolean(input.allowAutonomous), requiresApproval: input.requiresApproval !== false, allowedTargets: Array.isArray(input.allowedTargets) ? input.allowedTargets.map(String) : [], deniedTargets: Array.isArray(input.deniedTargets) ? input.deniedTargets.map(String) : [], maxPerWindow: input.maxPerWindow === undefined ? undefined : Number(input.maxPerWindow), windowMs: input.windowMs === undefined ? undefined : Number(input.windowMs), expiresAt: input.expiresAt === undefined ? undefined : Number(input.expiresAt) });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, policy: result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/policy/evaluate') {
             const input = await body(req);
             const result = runtime.core.hexisEvaluateConnectorAction({ connectorId: String(input.connectorId || ''), actionKind: String(input.actionKind || ''), context: String(input.context || 'chat'), target: input.target === undefined ? undefined : String(input.target), confirmed: input.confirmed === true, autonomous: input.autonomous === true });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, result.allowed ? 200 : 403, { ok: result.allowed, result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/policy/revoke') {
             const input = await body(req);
             const result = runtime.core.hexisRevokeConnectorPolicy(String(input.id || ''));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/execution-plan') {
             const input = await body(req);
             const requested = ['local', 'sandbox', 'remote', 'companion'].includes(String(input.requestedPlacement)) ? String(input.requestedPlacement) : undefined;
             const result = runtime.core.hexisPlanExecution({ actionKind: String(input.actionKind || 'tool.execute'), requestedPlacement: requested, risk01: Number(input.risk01 || 0), rationale: input.rationale ? String(input.rationale) : undefined, requiresApproval: input.requiresApproval === undefined ? undefined : Boolean(input.requiresApproval) });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, plan: result });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/conscio') {
@@ -1578,7 +1578,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const result = runtime.core.conscioSyncMemoryIndex(Math.max(1, Math.min(1024, Number(input.limit || 512))));
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, result, diagnostics: runtime.core.conscioDiagnostics() });
             } catch (error) {
                 return json(res, 400, { ok: false, error: String(error?.message ?? error) });
@@ -1599,7 +1599,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             const requested = ['canonical', 'research', 'legacy', 'provenance-only'].includes(String(input.requestedState)) ? String(input.requestedState) : 'canonical';
             const result = runtime.core.conscioSourceBoundary(String(input.path || ''), requested);
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, result.ok ? 200 : 403, { ok: result.ok, result });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/conscio/skills') {
@@ -1609,21 +1609,21 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const result = runtime.core.conscioPublishSkill({ name: String(input.name || 'external-skill'), version: String(input.version || '1.0.0'), summary: String(input.summary || ''), provenance: String(input.provenance || 'external') });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, skill: result });
             } catch (error) { return json(res, 400, { ok: false, error: String(error?.message ?? error) }); }
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/conscio/skills/trial') {
             const input = await body(req);
             const result = runtime.core.conscioTrialSkill(String(input.skillId || ''), input.ok === true, String(input.evidence || ''));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, result.ok ? 200 : 400, result);
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/conscio/skills/review') {
             const input = await body(req);
             const decision = input.decision === 'approve' ? 'approve' : 'reject';
             const result = runtime.core.conscioReviewSkill(String(input.skillId || ''), decision, String(input.reason || ''));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, result.ok ? 200 : 403, result);
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/conscio/peers') {
@@ -1633,26 +1633,26 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/conscio/peers/pair') {
             const input = await body(req);
             const result = runtime.core.conscioPairPeer({ id: String(input.id || ''), label: input.label ? String(input.label) : undefined, role: input.role ? String(input.role) : undefined, capabilities: Array.isArray(input.capabilities) ? input.capabilities.map(String) : [], trust01: input.trust01 === undefined ? undefined : Number(input.trust01) });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, peer: result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/conscio/peers/decide') {
             const input = await body(req);
             const decision = input.decision === 'trust' ? 'trust' : 'revoke';
             const result = runtime.core.conscioDecidePeer(String(input.id || ''), decision);
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, result.ok ? 200 : 404, result);
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/conscio/peers/message') {
             const input = await body(req);
             const result = runtime.core.conscioQueuePeerMessage({ from: String(input.from || 'kurisu'), to: String(input.to || ''), space: input.space ? String(input.space) : undefined, payload: input.payload, ttlMs: input.ttlMs === undefined ? undefined : Number(input.ttlMs), idempotencyKey: input.idempotencyKey ? String(input.idempotencyKey).slice(0, 160) : undefined });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, result.ok ? 200 : (result.error === 'idempotency-key-conflict' ? 409 : 400), result);
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/conscio/peers/ack') {
             const input = await body(req);
             const result = runtime.core.conscioAckPeerMessage(String(input.id || ''), input.accepted !== false);
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, result.ok ? 200 : 400, result);
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/conscio/calibration') {
@@ -1662,7 +1662,7 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/conscio/calibration/observe') {
             const input = await body(req);
             const row = runtime.core.conscioObserveConfidence({ key: String(input.key || 'runtime.claim'), predicted01: Number(input.predicted01 || 0), outcome01: Number(input.outcome01 || 0), evidenceTrust01: input.evidenceTrust01 === undefined ? undefined : Number(input.evidenceTrust01) });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, observation: row, calibration: runtime.core.conscioCalibration(String(input.key || 'runtime.claim')) });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/conscio/claims') {
@@ -1671,7 +1671,7 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/conscio/claims') {
             const input = await body(req);
             const row = runtime.core.conscioRecordClaim({ claim: String(input.claim || ''), expectedAction: String(input.expectedAction || ''), supported: input.supported === true, confidence01: input.confidence01 === undefined ? undefined : Number(input.confidence01), evidence: Array.isArray(input.evidence) ? input.evidence.map(String) : [] });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, row?.ok === false ? 400 : 200, { ok: row?.ok !== false, claim: row });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/integration/conscio/metabolic') {
@@ -1682,7 +1682,7 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/will/replay') {
             const input = await body(req);
             const replay = runtime.core.willReplayTransport(Number(input.limit ?? 16));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, replay, diagnostics: runtime.core.willIntegrationDiagnostics() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/will/benchmark') {
@@ -1706,10 +1706,10 @@ async function routeInner(req, res) {
             const correlationId=input.correlationId?String(input.correlationId):undefined;
             const actionInput={channel,target,payload:input.payload,...(correlationId?{correlationId}:{})};
             const approvalId=typeof input.approvalId==='string'?input.approvalId.slice(0,120):undefined;
-            const permission=await runtime.core.consumeDirectActionApproval('http.integration.outbound',actionInput,approvalId,{});
+            const permission=await runtime.consumeDirectActionApproval('http.integration.outbound',actionInput,approvalId,{});
             if(!permission.ok) {
                 if(!approvalId && permission.reason==='user-approval-required') {
-                    const approval=await runtime.core.requestActionToolApproval('http.integration.outbound',actionInput,`will-channel-outbound-${channel}`,{},'direct');
+                    const approval=await runtime.requestActionToolApproval('http.integration.outbound',actionInput,`will-channel-outbound-${channel}`,{},'direct');
                     return json(res,403,{ok:false,approvalRequired:true,error:permission.reason,approvalRequest:approval.request});
                 }
                 return json(res,403,{ok:false,error:permission.reason||'approval-invalid'});
@@ -1754,7 +1754,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const snapshot = runtime.core.p35Ingest(input);
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, semanticWorldBody: snapshot, summary: runtime.core.p35Summary() });
             }
             catch (error) {
@@ -1842,18 +1842,18 @@ async function routeInner(req, res) {
             if (!text) return json(res, 400, { ok: false, error: 'empty-text' });
             const actionInput={text};
             const approvalId=typeof input.approvalId==='string'?input.approvalId.slice(0,120):undefined;
-            const permission=await runtime.core.consumeDirectActionApproval('http.voice.speak',actionInput,approvalId,{});
+            const permission=await runtime.consumeDirectActionApproval('http.voice.speak',actionInput,approvalId,{});
             if(!permission.ok) {
                 if(!approvalId && permission.reason==='user-approval-required') {
-                    const request=await runtime.core.requestActionToolApproval('http.voice.speak',actionInput,'voice-output',{},'direct');
+                    const request=await runtime.requestActionToolApproval('http.voice.speak',actionInput,'voice-output',{},'direct');
                     return json(res,403,{ok:false,approvalRequired:true,error:permission.reason,approvalRequest:request.request});
                 }
                 return json(res,403,{ok:false,error:permission.reason||'approval-invalid'});
             }
             try {
                 const spoken = await runtime.speak(text);
-                runtime.core.luminaRecordVoice(spoken ? 'speak' : 'speak-failed');
-                await runtime.core.flush().catch(() => { });
+                runtime.recordVoiceActivity(spoken ? 'speak' : 'speak-failed');
+                await runtime.flushState().catch(() => { });
                 return json(res, spoken ? 200 : 503, { ok: spoken, spoken, textLength: text.length, voice: runtime.embodiment.voiceSnapshot() });
             }
             catch (error) {
@@ -1863,18 +1863,18 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/voice/listen') {
             const input=await body(req);
             const approvalId=typeof input.approvalId==='string'?input.approvalId.slice(0,120):undefined;
-            const permission=await runtime.core.consumeDirectActionApproval('http.voice.listen',{},approvalId,{});
+            const permission=await runtime.consumeDirectActionApproval('http.voice.listen',{},approvalId,{});
             if(!permission.ok) {
                 if(!approvalId && permission.reason==='user-approval-required') {
-                    const request=await runtime.core.requestActionToolApproval('http.voice.listen',{},'microphone-input',{},'direct');
+                    const request=await runtime.requestActionToolApproval('http.voice.listen',{},'microphone-input',{},'direct');
                     return json(res,403,{ok:false,approvalRequired:true,error:permission.reason,approvalRequest:request.request});
                 }
                 return json(res,403,{ok:false,error:permission.reason||'approval-invalid'});
             }
             try {
                 const text = await runtime.listen();
-                runtime.core.luminaRecordVoice('listen');
-                await runtime.core.flush().catch(() => { });
+                runtime.recordVoiceActivity('listen');
+                await runtime.flushState().catch(() => { });
                 return json(res, 200, { ok: true, text, voice: runtime.embodiment.voiceSnapshot() });
             }
             catch (error) {
@@ -1894,7 +1894,7 @@ async function routeInner(req, res) {
                 const interruptionRequested=await runtime.interruptVoice(reason);
                 // The ActionGateway owns the durable request. A successful response means
                 // process termination was requested/observed, not independently verified silence.
-                await runtime.core.flush().catch(()=>{});
+                await runtime.flushState().catch(()=>{});
                 return json(res, interruptionRequested?200:202, {
                     ok:interruptionRequested, interruptionRequested, playbackVerified:false,
                     status:interruptionRequested?'interruption-requested-playback-unverified':'interruption-not-confirmed',
@@ -1908,10 +1908,10 @@ async function routeInner(req, res) {
             const input = await body(req);
             const actionInput={deliberate:Boolean(input.deliberate),speak:Boolean(input.speak)};
             const approvalId=typeof input.approvalId==='string'?input.approvalId.slice(0,120):undefined;
-            const permission=await runtime.core.consumeDirectActionApproval('http.voice.turn',actionInput,approvalId,{});
+            const permission=await runtime.consumeDirectActionApproval('http.voice.turn',actionInput,approvalId,{});
             if(!permission.ok) {
                 if(!approvalId && permission.reason==='user-approval-required') {
-                    const request=await runtime.core.requestActionToolApproval('http.voice.turn',actionInput,'voice-conversation-turn',{},'direct');
+                    const request=await runtime.requestActionToolApproval('http.voice.turn',actionInput,'voice-conversation-turn',{},'direct');
                     return json(res,403,{ok:false,approvalRequired:true,error:permission.reason,approvalRequest:request.request});
                 }
                 return json(res,403,{ok:false,error:permission.reason||'approval-invalid'});
@@ -1944,10 +1944,10 @@ async function routeInner(req, res) {
             if(speakReply) {
                 const actionInput={message,deliberate,speak:true};
                 const approvalId=typeof input.approvalId==='string'?input.approvalId.slice(0,120):undefined;
-                const permission=await runtime.core.consumeDirectActionApproval('http.voice.speak-reply',actionInput,approvalId,{});
+                const permission=await runtime.consumeDirectActionApproval('http.voice.speak-reply',actionInput,approvalId,{});
                 if(!permission.ok) {
                     if(!approvalId && permission.reason==='user-approval-required') {
-                        const request=await runtime.core.requestActionToolApproval('http.voice.speak-reply',actionInput,'speak-chat-reply',{},'direct');
+                        const request=await runtime.requestActionToolApproval('http.voice.speak-reply',actionInput,'speak-chat-reply',{},'direct');
                         return json(res,403,{ok:false,approvalRequired:true,error:permission.reason,approvalRequest:request.request});
                     }
                     return json(res,403,{ok:false,error:permission.reason||'approval-invalid'});
@@ -1996,7 +1996,7 @@ async function routeInner(req, res) {
             const ok = runtime.core.p33ResolveConsent(id, approve);
             if (ok)
                 runtime.core.p34RecordConsent({ action: id, risk01: 0.82, actor: 'creator', decision: approve ? 'approved' : 'declined', reason: 'creator consent resolution' });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, ok ? 200 : 404, { ok, personhood: runtime.core.p33Snapshot(), causalPersonhood: runtime.core.p34Snapshot() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/personhood/self-goal') {
@@ -2004,7 +2004,7 @@ async function routeInner(req, res) {
             const ok = runtime.core.p33SetSelfAuthoredGoal(String(input.title || ''));
             if (!ok)
                 return json(res, 400, { ok: false, error: 'empty-goal' });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok, personhood: runtime.core.p33Snapshot() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/personhood/interest') {
@@ -2012,7 +2012,7 @@ async function routeInner(req, res) {
             const ok = runtime.core.p33AddInterest(String(input.label || ''));
             if (!ok)
                 return json(res, 400, { ok: false, error: 'empty-interest' });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok, personhood: runtime.core.p33Snapshot() });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/personhood/private-state') {
@@ -2026,7 +2026,7 @@ async function routeInner(req, res) {
             const row = runtime.core.p34RecordEvidence({ kind: ['experience', 'outcome', 'memory', 'relationship', 'self-report', 'device', 'controlled'].includes(String(input.kind)) ? String(input.kind) : 'experience', summary: String(input.summary || ''), weight01: Number(input.weight01 ?? .5), sourceId: String(input.sourceId || 'api') });
             if (!row)
                 return json(res, 400, { ok: false, error: 'empty-evidence' });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, evidence: row, personhoodCausal: runtime.core.p34Snapshot() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/personhood/goal') {
@@ -2034,14 +2034,14 @@ async function routeInner(req, res) {
             const row = runtime.core.p34AuthorGoal(String(input.title || ''), String(input.reason || 'self-authored development goal'));
             if (!row)
                 return json(res, 400, { ok: false, error: 'empty-goal' });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, goal: row, personhoodCausal: runtime.core.p34Snapshot() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/personhood/identity-change') {
             const input = await body(req);
             try {
                 const row = runtime.core.p34ProposeIdentityChange({ field: String(input.field || 'unknown'), before: String(input.before || ''), proposed: String(input.proposed || ''), reason: String(input.reason || ''), identityImpact01: Number(input.identityImpact01), evidenceIds: Array.isArray(input.evidenceIds) ? input.evidenceIds.map(String).slice(0, 12) : [] });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, change: row, personhoodCausal: runtime.core.p34Snapshot() });
             }
             catch (error) {
@@ -2055,7 +2055,7 @@ async function routeInner(req, res) {
             if (!ok)
                 return json(res, 400, { ok: false, error: 'missing-change-id' });
             const row = runtime.core.p34DecideIdentityChange(ok, actor, Boolean(input.approve));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, row ? 200 : 404, { ok: Boolean(row), change: row, personhoodCausal: runtime.core.p34Snapshot() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/personhood/identity-change/apply') {
@@ -2064,7 +2064,7 @@ async function routeInner(req, res) {
             if (!id)
                 return json(res, 400, { ok: false, error: 'missing-change-id' });
             const ok = runtime.core.p34ApplyIdentityChange(id);
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, ok ? 200 : 409, { ok, personhoodCausal: runtime.core.p34Snapshot() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/personhood/consent-record') {
@@ -2072,20 +2072,20 @@ async function routeInner(req, res) {
             const actor = input.actor === 'creator' ? 'creator' : 'self';
             const decision = input.decision === 'declined' ? 'declined' : 'approved';
             const row = runtime.core.p34RecordConsent({ action: String(input.action || 'unknown'), risk01: Number(input.risk01 ?? 0), actor, decision, reason: String(input.reason || '') });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, consent: row, personhoodCausal: runtime.core.p34Snapshot() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/personhood/relationship-event') {
             const input = await body(req);
             const kind = ['interaction', 'support', 'conflict', 'repair', 'promise', 'boundary'].includes(String(input.kind)) ? String(input.kind) : 'interaction';
             const row = runtime.core.p34Relationship({ personId: String(input.personId || 'creator'), kind, valence01: Number(input.valence01 ?? .5), trustDelta: Number(input.trustDelta ?? 0), summary: String(input.summary || '') });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, event: row, personhoodCausal: runtime.core.p34Snapshot() });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/personhood/continuation') {
             const input = await body(req);
             const row = runtime.core.p34CreateContinuation(String(input.reason || 'continuation checkpoint'));
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, branch: row, personhoodCausal: runtime.core.p34Snapshot() });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/resilience') {
@@ -2242,7 +2242,7 @@ async function routeInner(req, res) {
             const options = { idempotencyKey, ...(decisionId ? { decisionId } : {}), ...(typeof input.approvalId === 'string' && input.approvalId ? { approvalId: input.approvalId.slice(0,120) } : {}) };
             const result = await runtime.captureCamera(cameraId, retain, options);
             if(!result.ok && result.outcomeClass==='approval-required') {
-                const approval=await runtime.core.requestActionToolApproval('organism.device.capture',runtime.cameraCaptureToolInput(cameraId,retain),'physical-camera-capture',{...(decisionId?{decisionId}:{}),idempotencyKey},'execute');
+                const approval=await runtime.requestActionToolApproval('organism.device.capture',runtime.cameraCaptureToolInput(cameraId,retain),'physical-camera-capture',{...(decisionId?{decisionId}:{}),idempotencyKey},'execute');
                 return json(res,403,{...result,approvalRequired:true,approvalRequest:approval.request});
             }
             const status = result.ok ? 200 : result.uncertain ? 409 : result.error === 'idempotency-key-required' ? 400 : 503;
@@ -2257,7 +2257,7 @@ async function routeInner(req, res) {
             const options={ ...(idempotencyKey ? { idempotencyKey } : {}), ...(decisionId ? { decisionId } : {}), ...(typeof input.approvalId==='string'&&input.approvalId?{approvalId:input.approvalId.slice(0,120)}:{}) };
             const result = await runtime.captureCameraForCognition(cameraId, retain, options);
             if(!result.ok && !result.skipped && result.outcomeClass==='approval-required') {
-                const approval=await runtime.core.requestActionToolApproval('organism.device.capture',runtime.cameraCaptureToolInput(cameraId,retain),'camera-capture-if-useful',{...(decisionId?{decisionId}:{}),...(idempotencyKey?{idempotencyKey}:{})},'execute');
+                const approval=await runtime.requestActionToolApproval('organism.device.capture',runtime.cameraCaptureToolInput(cameraId,retain),'camera-capture-if-useful',{...(decisionId?{decisionId}:{}),...(idempotencyKey?{idempotencyKey}:{})},'execute');
                 return json(res,403,{...result,approvalRequired:true,approvalRequest:approval.request});
             }
             const status = result.ok || result.skipped ? 200 : result.error === 'camera-capture-idempotency-key-required' ? 400 : result.uncertain ? 409 : 503;
@@ -2281,7 +2281,7 @@ async function routeInner(req, res) {
             const idempotencyKey = String(input.idempotencyKey || req.headers['idempotency-key'] || '').trim().slice(0, 160);
             const decisionId = String(input.decisionId || req.headers['x-organism-decision-id'] || '').trim().slice(0, 180);
             const options={...(idempotencyKey?{idempotencyKey}:{}),...(decisionId?{decisionId}:{}),...(typeof input.approvalId==='string'&&input.approvalId?{approvalId:input.approvalId.slice(0,120)}:{})};
-            const result = await runtime.core.executeReusableSkill(id, toolInput, reason, options);
+            const result = await runtime.executeReusableSkill(id, toolInput, reason, options);
             const status = idempotencyPreflightHttpStatus(result) ?? (result.approvalRequired ? 403 : result.ok ? 200 : 409);
             if (status === 428) result.note = 'Supply a stable Idempotency-Key for the whole logical skill invocation. Reuse it for approval continuation and retries; no skill step was executed.';
             return json(res, status, result);
@@ -2421,7 +2421,7 @@ async function routeInner(req, res) {
                 const audio = input.audio && Array.isArray(input.audio.samples) ? { samples: input.audio.samples.slice(0, 3200).map(Number), sampleRate: Number(input.audio.sampleRate ?? 16000), confidence01: Number(input.audio.confidence01 ?? .58) } : undefined;
                 const encoded = runtime.core.p27Encode({ text: input.text ? String(input.text).slice(0, 4000) : undefined, vision, audio, world: input.world });
                 const latent = runtime.core.p27Fuse(encoded);
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, encoded, latent, p27: runtime.core.p27Snapshot() });
             }
             catch (error) {
@@ -2431,7 +2431,7 @@ async function routeInner(req, res) {
         if (req.method === 'POST' && url.pathname === '/api/organism/neural-world/counterfactuals') {
             try {
                 const counterfactuals = runtime.core.p27Counterfactuals();
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, counterfactuals, p27: runtime.core.p27Snapshot() });
             }
             catch (error) {
@@ -2460,7 +2460,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const intervention = runtime.core.p32RecordIntervention({ variable: String(input.variable || 'unknown').slice(0, 120), control01: Number(input.control01), treatment01: Number(input.treatment01), independent: Boolean(input.independent), repetitions: Number(input.repetitions || 1) });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, intervention, diagnostics: runtime.core.p32Diagnostics() });
             }
             catch (error) {
@@ -2471,7 +2471,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const result = runtime.core.p32LesionSelfCausal(Boolean(input.persist));
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, result, diagnostics: runtime.core.p32Diagnostics() });
             }
             catch (error) {
@@ -2483,7 +2483,7 @@ async function routeInner(req, res) {
             const mode = ['workspace', 'higher-order', 'self-perspective', 'none'].includes(String(input.mode)) ? String(input.mode) : 'none';
             try {
                 const result = runtime.core.p31Lesion(mode);
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, result, consciousness: runtime.core.p31Snapshot() });
             }
             catch (error) {
@@ -2540,7 +2540,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const result = runtime.core.operationalLifeRecordCausalIntervention({ target: String(input.target || 'unknown'), control01: Number(input.control01), treatment01: Number(input.treatment01), confidence01: Number(input.confidence01), independent01: Number(input.independent01), repetitions: Number(input.repetitions || 1) });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, result, diagnostics: runtime.core.operationalLifeDiagnostics() });
             }
             catch (error) {
@@ -2551,7 +2551,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const result = runtime.core.operationalLifeProposeSelfDevelopment({ hypothesis: String(input.hypothesis || ''), intervention: String(input.intervention || ''), baseline01: Number(input.baseline01), treatment01: Number(input.treatment01), holdout01: Number(input.holdout01), safety01: Number(input.safety01) });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, result, diagnostics: runtime.core.operationalLifeDiagnostics() });
             }
             catch (error) {
@@ -2562,7 +2562,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const result = runtime.core.operationalLifeRecordReplication({ track: String(input.track || 'closed-loop'), seed: Number(input.seed || 0), control01: Number(input.control01), treatment01: Number(input.treatment01), holdout01: Number(input.holdout01), evaluator: String(input.evaluator || 'api') });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, result, diagnostics: runtime.core.operationalLifeDiagnostics() });
             }
             catch (error) {
@@ -2693,7 +2693,7 @@ async function routeInner(req, res) {
             const options={...(decisionId?{decisionId}:{}),...(input.autonomous===true?{autonomous:true}:{}),...(Array.isArray(input.expectedOutputKeys)?{expectedOutputKeys:input.expectedOutputKeys.slice(0,32).map(String)}:{})};
             if(!id) return json(res,400,{ok:false,error:'missing-tool-id'});
             try {
-                const approval=await runtime.core.requestActionToolApproval(id,toolInput,reason,options,operation);
+                const approval=await runtime.requestActionToolApproval(id,toolInput,reason,options,operation);
                 if(!approval.created && !approval.request) return json(res,503,{ok:false,error:approval.error||'approval-request-failed'});
                 return json(res,201,{ok:true,approval:approval.request,created:approval.created});
             } catch(error) { return json(res,400,{ok:false,error:String(error?.message||error)}); }
@@ -2702,7 +2702,7 @@ async function routeInner(req, res) {
             const input=await body(req);
             const requestId=String(input.requestId||'').trim().slice(0,120);
             if(!requestId) return json(res,400,{ok:false,error:'missing-approval-request-id'});
-            const result=await runtime.core.resolveActionToolApproval(requestId,input.approved===true);
+            const result=await runtime.resolveActionToolApproval(requestId,input.approved===true);
             return json(res,result.ok?200:409,result);
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/tools/permissions/consume') {
@@ -2711,7 +2711,7 @@ async function routeInner(req, res) {
             const approvalId=String(input.approvalId||'').trim().slice(0,120);
             const toolInput=input.toolInput&&typeof input.toolInput==='object'&&!Array.isArray(input.toolInput)?input.toolInput:{};
             if(!id||!approvalId) return json(res,400,{ok:false,error:'missing-tool-or-approval-id'});
-            const result=await runtime.core.consumeDirectActionApproval(id,toolInput,approvalId,{});
+            const result=await runtime.consumeDirectActionApproval(id,toolInput,approvalId,{});
             return json(res,result.ok?200:403,result);
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/tools/reconcile') {
@@ -2725,7 +2725,7 @@ async function routeInner(req, res) {
                 const options = { ...(idempotencyKey ? { idempotencyKey } : {}), ...(decisionId ? { decisionId } : {}), ...(typeof input.approvalId === 'string' && input.approvalId ? { approvalId: input.approvalId.slice(0,120) } : {}), ...(Array.isArray(input.expectedOutputKeys) ? { expectedOutputKeys: input.expectedOutputKeys.slice(0, 32).map(String) } : {}) };
                 const result = await runtime.reconcileToolExecution(id, toolInput, reason, options);
                 if(!result.ok && result.outcomeClass==='approval-required' && !options.approvalId) {
-                    const approval=await runtime.core.requestActionToolApproval(id,toolInput,reason,options,'reconcile');
+                    const approval=await runtime.requestActionToolApproval(id,toolInput,reason,options,'reconcile');
                     return json(res,403,{ok:false,approvalRequired:true,result,approvalRequest:approval.request});
                 }
                 // Recovery-required means the provider could not prove a final state.
@@ -2748,7 +2748,7 @@ async function routeInner(req, res) {
                 const options = { ...(idempotencyKey ? { idempotencyKey } : {}), ...(decisionId ? { decisionId } : {}), ...(typeof input.approvalId === 'string' && input.approvalId ? { approvalId: input.approvalId.slice(0,120) } : {}) };
                 const result = await runtime.executeProjectTool(id, toolInput, reason, options);
                 if(!result.ok && result.outcomeClass==='approval-required') {
-                    const approvalRequest=result.approvalRequest ?? (await runtime.core.requestActionToolApproval(id,toolInput,reason,options,'execute')).request;
+                    const approvalRequest=result.approvalRequest ?? (await runtime.requestActionToolApproval(id,toolInput,reason,options,'execute')).request;
                     return json(res,403,{...result,approvalRequired:true,approvalRequest});
                 }
                 if (result.idempotencyRequired) result.note = 'Supply a stable Idempotency-Key for this project step and reuse it for approval continuation and retries.';
@@ -2781,7 +2781,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const experiment = runtime.core.p30ProposeExperiment(String(input.taskId || 'general').slice(0, 96));
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, experiment, p30: runtime.core.p30Snapshot() });
             }
             catch (error) {
@@ -2822,7 +2822,7 @@ async function routeInner(req, res) {
                     name: String(input.name || 'controlled-experiment').slice(0, 160), controlLabel: String(input.controlLabel || 'control').slice(0, 80), treatmentLabel: String(input.treatmentLabel || 'treatment').slice(0, 80),
                     metric: String(input.metric || 'metric').slice(0, 120), controlValue: Number(input.controlValue), treatmentValue: Number(input.treatmentValue), sampleSize: Number(input.sampleSize || 1), independentConditions: Boolean(input.independentConditions), interpretation: input.interpretation ? String(input.interpretation).slice(0, 240) : undefined,
                 });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, experiment, p25: runtime.core.p25Snapshot() });
             }
             catch (error) {
@@ -2833,7 +2833,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const evaluation = runtime.core.p25RecordEvaluation({ taskId: String(input.taskId || 'task').slice(0, 120), suite: String(input.suite || 'default').slice(0, 120), phase: ['holdout', 'device', 'longitudinal', 'regression'].includes(input.phase) ? input.phase : 'regression', score01: Number(input.score01), criteriaPassed: Number(input.criteriaPassed || 0), criteriaTotal: Number(input.criteriaTotal || 0), evaluator: String(input.evaluator || 'external').slice(0, 120), evidenceLevel: ['unverified', 'observed', 'repeated', 'controlled', 'longitudinal', 'device-verified'].includes(input.evidenceLevel) ? input.evidenceLevel : undefined });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, evaluation, p25: runtime.core.p25Snapshot() });
             }
             catch (error) {
@@ -2844,7 +2844,7 @@ async function routeInner(req, res) {
             const input = await body(req);
             try {
                 const ablation = runtime.core.p25RecordAblation({ module: String(input.module || 'unknown').slice(0, 120), baselineScore01: Number(input.baselineScore01), ablatedScore01: Number(input.ablatedScore01), sampleSize: Number(input.sampleSize || 1), interpretation: input.interpretation ? String(input.interpretation).slice(0, 240) : undefined });
-                await runtime.core.flush();
+                await runtime.flushState();
                 return json(res, 200, { ok: true, ablation, p25: runtime.core.p25Snapshot() });
             }
             catch (error) {
@@ -2859,7 +2859,7 @@ async function routeInner(req, res) {
             if (!input.requestId || !input.backendA || !input.backendB || typeof input.responseA !== 'string' || typeof input.responseB !== 'string')
                 return json(res, 400, { ok: false, error: 'invalid-model-switch-trial' });
             const trial = runtime.core.p24RecordModelSwitchTrial({ requestId: String(input.requestId), backendA: String(input.backendA), backendB: String(input.backendB), responseA: String(input.responseA).slice(0, 12000), responseB: String(input.responseB).slice(0, 12000), latencyAms: Number(input.latencyAms || 0), latencyBms: Number(input.latencyBms || 0), qualityA01: input.qualityA01 == null ? null : Number(input.qualityA01), qualityB01: input.qualityB01 == null ? null : Number(input.qualityB01), identityAnchor: input.identityAnchor ? String(input.identityAnchor).slice(0, 1000) : undefined, constraints: Array.isArray(input.constraints) ? input.constraints.slice(0, 16).map(String) : [] });
-            await runtime.core.flush();
+            await runtime.flushState();
             return json(res, 200, { ok: true, trial, p24: runtime.core.p24ModelSwitchSnapshot() });
         }
         if (req.method === 'GET' && url.pathname === '/api/organism/social-mind') {
