@@ -25,6 +25,7 @@ import type { JsonStateStore } from '../persistence/FileStateStore.ts';
 import { choosePhonePolicyDelay, type PhonePolicyConfig } from '../system/PhoneRuntimePolicy.ts';
 import { RuntimeClockScheduler, type RuntimeClockDecision } from '../system/RuntimeClockScheduler.ts';
 import { ContinuityLedger } from '../system/ContinuityLedger.ts';
+import { RuntimeMutationQueue } from '../system/RuntimeMutationQueue.ts';
 import { RuntimeEvidenceBus } from '../system/RuntimeEvidenceBus.ts';
 import { CognitiveEventFabric, normalizeMetacognitiveEpisode } from '../system/CognitiveEventFabric.ts';
 import { buildIndependentEvaluationEvidenceBundle } from '../system/IndependentEvaluationEvidence.ts';
@@ -436,7 +437,7 @@ export class OrganismRuntime {
   private lastWorldCheckpointAt = 0;
   private lastThermalStrain01 = 0.2;
   private consecutiveActiveCycles = 0;
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly mutationQueue = new RuntimeMutationQueue();
   private initialized = false;
   private readonly synapticMatrix = new AdaptiveSynapticMatrixEngine();
   private readonly synapticMatrixStore: JsonStateStore<AdaptiveSynapticMatrixState>;
@@ -731,9 +732,15 @@ export class OrganismRuntime {
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(work, work);
-    this.queue = run.then(() => undefined, () => undefined);
-    return run;
+    return this.mutationQueue.run(work);
+  }
+
+  /**
+   * Serialize an HTTP/Core mutation with organism ticks and other Runtime owners.
+   * Nested Runtime APIs are reentrant only while awaited within this transaction.
+   */
+  runSerializedMutation<T>(work: () => T | Promise<T>): Promise<T> {
+    return this.mutationQueue.run(work);
   }
 
   /**
