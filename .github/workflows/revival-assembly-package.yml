@@ -1,0 +1,170 @@
+name: Revival assembly source package
+
+on:
+  push:
+    branches: [revival/assembly]
+    paths:
+      - ".github/workflows/revival-assembly-package.yml"
+      - "package.json"
+      - "app/**"
+      - "runtime/neuro-kurisu/**"
+      - "research/**"
+      - "tools/**"
+      - "Прогресс/**"
+      - "docs/**"
+      - "contracts/**"
+      - "engineering-os/**"
+      - "legacy/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: revival-assembly-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact assembly commit including Git LFS objects
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          lfs: true
+
+      - name: Build source ZIP and per-file SHA-256 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOURCE_ROOT="$GITHUB_WORKSPACE"
+          export PACKAGE_ROOT="$RUNNER_TEMP/revival-package"
+          export STAGE_DIR="$RUNNER_TEMP/revival-package/NK1-revival-assembly"
+          mkdir -p "$STAGE_DIR"
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import shutil
+          import subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          root = Path(os.environ["SOURCE_ROOT"])
+          package = Path(os.environ["PACKAGE_ROOT"])
+          stage = Path(os.environ["STAGE_DIR"])
+          commit = os.environ["GITHUB_SHA"]
+          branch = os.environ.get("GITHUB_REF_NAME", "revival/assembly")
+          tree = subprocess.check_output(
+              ["git", "rev-parse", f"{commit}^{{tree}}"], cwd=root, text=True
+          ).strip()
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "-z"], cwd=root
+          ).split(b"\0")
+          rows = []
+          total_bytes = 0
+
+          for raw in tracked:
+              if not raw:
+                  continue
+              relative = raw.decode("utf-8", "strict")
+              source = root / relative
+              target = stage / relative
+              if not source.exists() and not source.is_symlink():
+                  raise SystemExit(f"tracked source missing from checkout: {relative}")
+              target.parent.mkdir(parents=True, exist_ok=True)
+              if source.is_symlink():
+                  link_target = os.readlink(source)
+                  target.symlink_to(link_target)
+                  payload = link_target.encode("utf-8")
+                  digest = hashlib.sha256(payload).hexdigest()
+                  size = len(payload)
+                  kind = "symlink"
+              elif source.is_file():
+                  shutil.copy2(source, target)
+                  payload = target.read_bytes()
+                  if payload.startswith(b"version https://git-lfs.github.com/spec/v1"):
+                      raise SystemExit(f"Git LFS pointer not materialized: {relative}")
+                  digest = hashlib.sha256(payload).hexdigest()
+                  size = len(payload)
+                  kind = "file"
+              else:
+                  continue
+              total_bytes += size
+              rows.append({
+                  "path": relative,
+                  "kind": kind,
+                  "size_bytes": size,
+                  "sha256": digest,
+              })
+
+          manifest = {
+              "schema_version": 1,
+              "project": "NK1",
+              "package": "NK1-revival-assembly",
+              "source_branch": branch,
+              "source_commit": commit,
+              "source_tree": tree,
+              "generated_at": datetime.now(timezone.utc).isoformat(),
+              "tracked_file_count": len(rows),
+              "tracked_bytes": total_bytes,
+              "lfs_pointer_check": "pass",
+              "files": rows,
+          }
+          (stage / "BUILD-MANIFEST.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          (stage / "BUILD-INFO.md").write_text(
+              "# NK1 Revival Assembly Source Package\n\n"
+              f"- Branch: `{branch}`\n"
+              f"- Commit: `{commit}`\n"
+              f"- Git tree: `{tree}`\n"
+              f"- Tracked files: {len(rows):,}\n"
+              f"- Tracked bytes: {total_bytes:,}\n"
+              "- Source: tracked files from the exact assembly commit; Git metadata and installed dependencies are not included.\n"
+              "- Build manifest: `BUILD-MANIFEST.json` (per-file size and SHA-256).\n"
+              "- Original gearonone.zip: not substituted or represented by this GitHub source package.\n",
+              encoding="utf-8",
+          )
+          sums = []
+          for row in rows:
+              sums.append(f"{row['sha256']}  {row['path']}")
+          sums.append(
+              hashlib.sha256((stage / "BUILD-MANIFEST.json").read_bytes()).hexdigest()
+              + "  BUILD-MANIFEST.json"
+          )
+          sums.append(
+              hashlib.sha256((stage / "BUILD-INFO.md").read_bytes()).hexdigest()
+              + "  BUILD-INFO.md"
+          )
+          (stage / "MANIFEST.sha256").write_text("\n".join(sums) + "\n", encoding="utf-8")
+          print(json.dumps({
+              "source_branch": branch,
+              "source_commit": commit,
+              "source_tree": tree,
+              "tracked_file_count": len(rows),
+              "tracked_bytes": total_bytes,
+              "lfs_pointer_check": "PASS",
+          }))
+          PY
+
+          cd "$PACKAGE_ROOT"
+          zip -qr "$RUNNER_TEMP/NK1-revival-assembly.zip" "NK1-revival-assembly"
+          sha256sum "$RUNNER_TEMP/NK1-revival-assembly.zip" > "$RUNNER_TEMP/SHA256SUMS.txt"
+          unzip -t "$RUNNER_TEMP/NK1-revival-assembly.zip"
+          ls -lh "$RUNNER_TEMP/NK1-revival-assembly.zip" "$RUNNER_TEMP/SHA256SUMS.txt"
+
+      - name: Upload source ZIP and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: nk1-revival-assembly-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/NK1-revival-assembly.zip
+            ${{ runner.temp }}/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
