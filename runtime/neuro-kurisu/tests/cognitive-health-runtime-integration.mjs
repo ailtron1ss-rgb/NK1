@@ -40,6 +40,22 @@ const makeRuntime = (withProvider = false) => new OrganismRuntime({
   ...(withProvider ? { cognitiveHealthInputProvider: provider } : {}),
 });
 
+const roundTripSource = new CognitiveImmuneSystem();
+for (let tick = 1; tick <= 2; tick++) {
+  assert.equal(roundTripSource.inspectHealth(provider(tick)).observationAccepted, true);
+}
+const roundTripSignal = roundTripSource.snapshot().health.signals.find(signal => signal.status === 'open');
+assert.ok(roundTripSignal, 'fixture must contain a signal with optional recovery/review fields');
+assert.equal(roundTripSource.reviewHealthSignal(roundTripSignal.id, 'confirmed', 'roundtrip-reviewer'), true);
+const canonicalJsonSnapshot = JSON.parse(JSON.stringify(roundTripSource.snapshot()));
+const roundTripRestored = new CognitiveImmuneSystem();
+roundTripRestored.restore(canonicalJsonSnapshot);
+assert.deepEqual(
+  roundTripRestored.snapshot(),
+  canonicalJsonSnapshot,
+  'CognitiveImmuneSystem restore must preserve the exact JSON-canonical snapshot without materializing undefined optional fields',
+);
+
 let runtime;
 let restored;
 try {
