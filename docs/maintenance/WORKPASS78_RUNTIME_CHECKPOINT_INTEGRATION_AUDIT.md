@@ -151,3 +151,13 @@ No runtime behavior was changed in this audit. This is deliberate: wiring the en
 - [ ] Only then controlled authority transfer
 
 Current status: codec foundation implemented; production envelope integration NOT IMPLEMENTED; whole-project readiness remains unquantified.
+
+
+## Subsequent canonical update — 2026-12-01
+
+This audit is a historical snapshot of `workpass70-source@9f609c8523dc87497c3729befd85b100c71bcc2d`. It must not be read as the current source state. After that snapshot:
+
+- PR #1242 merged the checkpoint-envelope foundation at `9f609c8523dc87497c3729befd85b100c71bcc2d`.
+- PR #1243 merged the first production Core/Runtime checkpoint write-and-restore integration at `cae8d1bc88285a8cf4d06bcddf5a9ff0dcd6438d`.
+
+Therefore the historical statements above that there were zero production envelope call sites and that production integration had not started are superseded for the current canonical source. This does **not** establish complete journal replay, cross-process crash-matrix coverage, Android power-loss durability or deterministic next-step recovery; those remain separate acceptance gates.

@@ -117,6 +117,8 @@ const listen = async (server) => {
 {
   const arrived = deferred();
   const server = http.createServer(() => { arrived.resolve(); });
+  let serverClosed = false;
+  server.once("close", () => { serverClosed = true; });
   const port = await listen(server);
   const hung = fetch(`http://127.0.0.1:${port}/hang`, { signal: AbortSignal.timeout(2000) })
     .then(() => "unexpected-response", () => "aborted");
@@ -125,6 +127,7 @@ const listen = async (server) => {
   assert.deepEqual(drain, { drained: false, forced: true });
   assert.equal(await hung, "aborted");
   assert.equal(server.listening, false);
+  assert.equal(serverClosed, true, "forced drain must await the HTTP server close callback");
 }
 
 // An idle keep-alive socket is closed instead of being counted as in-flight.
@@ -243,6 +246,67 @@ const listen = async (server) => {
   stopGate.resolve();
   await first;
   assert.deepEqual(codes, [130, 0]);
+}
+
+// A forced HTTP drain is reported as an incomplete shutdown, even if persistence succeeds.
+{
+  const arrived = deferred();
+  const server = http.createServer(() => { arrived.resolve(); });
+  const port = await listen(server);
+  const request = fetch(`http://127.0.0.1:${port}/never-finishes`, { signal: AbortSignal.timeout(2000) })
+    .then(() => false, () => true);
+  await arrived.promise;
+  const codes = [];
+  const runner = createShutdownRunner({
+    runtime: {
+      core: { endTemporalSession: async () => {} },
+      flush: async () => {},
+      stop: async () => {},
+    },
+    lock: { release: async () => {} },
+    getRuntimeReady: () => true,
+    httpServer: server,
+    exitProcess: (code) => { codes.push(code); },
+    logger: silentLogger().logger,
+    httpGraceMs: 30,
+  });
+  await runner.shutdown("SIGTERM");
+  assert.equal(await request, true, "the forced drain must close the stalled client");
+  assert.deepEqual(codes, [1], "forced request destruction must not be reported as a clean exit");
+  assert.equal(server.listening, false);
+}
+
+// The absolute force-exit deadline must keep the event loop alive until shutdown settles.
+{
+  const stopGate = deferred();
+  const handles = [];
+  const fakeTimers = {
+    setTimeout(fn, ms) {
+      const handle = { fn, ms, unrefCalled: false, unref() { this.unrefCalled = true; } };
+      handles.push(handle);
+      return handle;
+    },
+    clearTimeout(handle) { if (handle) handle.cleared = true; },
+  };
+  const runner = createShutdownRunner({
+    runtime: {
+      core: { endTemporalSession: async () => {} },
+      flush: async () => {},
+      stop: async () => { await stopGate.promise; },
+    },
+    lock: { release: async () => {} },
+    getRuntimeReady: () => true,
+    exitProcess: () => {},
+    logger: silentLogger().logger,
+    timers: fakeTimers,
+  });
+  const pending = runner.shutdown("SIGTERM");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(handles.length, 1, "only the absolute deadline should be scheduled without an HTTP server");
+  assert.equal(handles[0].unrefCalled, false, "the absolute deadline must remain referenced");
+  stopGate.resolve();
+  await pending;
+  assert.equal(handles[0].cleared, true);
 }
 
 // The absolute deadline still exits non-zero when durability never settles.

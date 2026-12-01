@@ -91,10 +91,10 @@
   "projectReadiness": {
     "overallPercent": null,
     "reason": "No validated denominator yet for total project behavioral acceptance; manual review and physical target acceptance remain incomplete.",
-    "nextP0": "Integrate RuntimeCheckpointEnvelope with atomic durable checkpoint commit/restore, journal cursor and crash/restart recovery.",
+    "nextP0": "Complete journal replay, crash/restart fault-matrix and target-device durability proof for the RuntimeCheckpointEnvelope production integration introduced by PR #1243.",
     "blockers": [
       "Manual review of 10,826 files remains outstanding; 2 large files are only partial",
-      "Durable RuntimeCheckpointEnvelope write/restore integration remains unfinished",
+      "Journal replay and complete crash/restart durability proof remain unfinished after the initial production envelope integration in PR #1243.",
       "Target-device, long-duration and all live external integration acceptance not established by this CI set"
     ]
   },
@@ -109,7 +109,7 @@
   "nextP0Audit": {
     "date": "2026-11-30",
     "document": "docs/maintenance/WORKPASS78_RUNTIME_CHECKPOINT_INTEGRATION_AUDIT.md",
-    "status": "AUDIT_COMPLETE_IMPLEMENTATION_NOT_STARTED",
+    "status": "HISTORICAL_SNAPSHOT_SUPERSEDED_BY_PR_1242_AND_1243",
     "confirmed": {
       "productionEnvelopeCreateCallSites": 0,
       "productionEnvelopeValidationUse": "read-only diagnostics through Runtime -> Core",
@@ -161,7 +161,15 @@
       }
     ],
     "runtimeFilesChanged": false,
-    "reason": "Unsafe to integrate envelope before startup ordering, sidecar write-through consistency, strict durability and journal replay protocol are resolved."
+    "reason": "Unsafe to integrate envelope before startup ordering, sidecar write-through consistency, strict durability and journal replay protocol are resolved.",
+    "supersededBy": {
+      "snapshotBaseCommit": "9f609c8523dc87497c3729befd85b100c71bcc2d",
+      "foundationPr": 1242,
+      "foundationMergeCommit": "9f609c8523dc87497c3729befd85b100c71bcc2d",
+      "productionIntegrationPr": 1243,
+      "productionIntegrationMergeCommit": "cae8d1bc88285a8cf4d06bcddf5a9ff0dcd6438d",
+      "currentStatus": "Initial production checkpoint write/restore integration is present; journal replay and full crash/restart proof remain open."
+    }
   },
   "followUpPass": {
     "date": "2026-11-30",
@@ -187,7 +195,13 @@
       }
     },
     "githubActions": {
-      "status": "PENDING_AFTER_PUSH"
+      "status": "PASS_ON_REVIEWED_PRE_HARDENING_HEAD",
+      "validatedHead": "8f15b4b6dc6b26732f3a16c851d04d3c9b648204",
+      "totalChecks": 25,
+      "successful": 25,
+      "failed": 0,
+      "cancelled": 0,
+      "pending": 0
     },
     "notVerified": [
       "browser/Live2D E2E",
@@ -195,5 +209,67 @@
       "long soak",
       "production build with database migration"
     ]
+  },
+  "reviewUpdate": {
+    "date": "2026-12-01",
+    "reviewedHead": "8f15b4b6dc6b26732f3a16c851d04d3c9b648204",
+    "reviewedTree": "7c0b49e4cb72c8c2965b57f5a4545d0ba3e5888a",
+    "reviewScope": "All eight PR #1244 changed files; complete review of new coordinator/test/workflow/maintenance documents, plus exact changed ranges in server.mjs and CHANGELOG.md.",
+    "completeFiles": [
+      {
+        "path": "runtime/neuro-kurisu/src/server/shutdown-coordinator.mjs",
+        "blob": "489ed74bc3244f3e6bf5af3a0e929929419381f5",
+        "lines": 168
+      },
+      {
+        "path": "runtime/neuro-kurisu/tests/server-shutdown-coordinator.mjs",
+        "blob": "67f30039c424f69874025bba871637669d31d988",
+        "lines": 313
+      },
+      {
+        "path": ".github/workflows/nk1-unified-organism-runtime.yml",
+        "blob": "2ee0983679d016e4adae4a35eb6d356e4b5187b8",
+        "lines": 149
+      },
+      {
+        "path": "docs/maintenance/WORKPASS78_RUNTIME_CHECKPOINT_INTEGRATION_AUDIT.md",
+        "blob": "fb3e009ce751a30939f84c9c62f6181d155c2056",
+        "lines": 154
+      },
+      {
+        "path": "docs/maintenance/WORKPASS78_PROGRESS_LEDGER.json",
+        "blob": "da59662f4c9f777bdc39302dc3a2b55b2478f2e8",
+        "lines": 200
+      },
+      {
+        "path": "docs/maintenance/WORKPASS78_SHUTDOWN_DURABILITY_REPORT.md",
+        "blob": "1c7445f1cc08f9f368ac27958c631dbc3dbc9e66",
+        "lines": 87
+      }
+    ],
+    "partialFiles": [
+      {
+        "path": "runtime/neuro-kurisu/src/server/server.mjs",
+        "blob": "5f203152d21d0f29d3182770cfa5b6f9e5a7f4b7",
+        "ranges": [
+          "17-20",
+          "2968-3010"
+        ],
+        "reason": "Only the import and shutdown integration hunks differ from the exact base; surrounding 3,000-line file is unchanged."
+      },
+      {
+        "path": "CHANGELOG.md",
+        "blob": "635c9ff43b44cab1abdedc8d944b184767534112",
+        "ranges": [
+          "1-20"
+        ],
+        "reason": "The PR adds the top shutdown entry; other historical entries are outside this diff."
+      }
+    ],
+    "previousHeadChecks": {
+      "total": 25,
+      "successful": 25,
+      "failed": 0
+    }
   }
 }

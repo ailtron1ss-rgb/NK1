@@ -77,6 +77,9 @@ export async function drainHttpServer(
     if (!timedOut) return { drained: true, forced: false };
 
     httpServer.closeAllConnections?.();
+    // Do not begin persistence while the HTTP server still owns live sockets.
+    // The referenced absolute shutdown deadline remains the final bound.
+    await closed;
     return { drained: false, forced: true };
   } finally {
     timers.clearTimeout(sweepHandle);
@@ -120,7 +123,6 @@ export function createShutdownRunner({
       logger.error(`[shutdown] graceful shutdown timed out after ${forceExitMs}ms`);
       exitProcess(1);
     }, forceExitMs);
-    forceExit?.unref?.();
 
     let exitCode = 1;
     try {
@@ -151,7 +153,8 @@ export function createShutdownRunner({
           failure.error?.stack || failure.error,
         );
       }
-      exitCode = result.ok && !drainFailed ? 0 : 1;
+      // Destroying a request is an incomplete drain even when persistence succeeds.
+      exitCode = result.ok && drainResult.drained && !drainFailed ? 0 : 1;
 
     } catch (error) {
       logger.error("[shutdown] coordinator failed:", error?.stack || error);

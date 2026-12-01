@@ -84,3 +84,15 @@ Still not verified: browser/Live2D E2E, real Android/Termux audio, long soak, pr
 ## Change boundaries
 
 No release version, schema, dependency or lockfile changes. No source files were deleted. PR #1244 remains Draft and has not been merged.
+
+
+## Review hardening — 2026-12-01
+
+The exact pre-hardening PR head `8f15b4b6dc6b26732f3a16c851d04d3c9b648204` had 25/25 completed GitHub check-runs successful. A line-level review found two shutdown edge cases not covered by that green run:
+
+- The absolute force-exit timer was unreferenced. If all other event-loop handles disappeared while a durability promise remained pending, Node could exit before the intended deadline callback. The timer now remains referenced until the shutdown promise settles.
+- After the HTTP grace period, `closeAllConnections()` was called but its server-close callback was not awaited. Runtime persistence could therefore begin before the listener's connection-close boundary completed. The forced path now awaits that callback, and the runner returns exit code 1 for a forced/incomplete drain even if persistence itself succeeds.
+
+The regression suite now checks the close callback, non-zero status for forced request destruction, and the referenced deadline. The unified runtime workflow's `pull_request.paths` now includes `runtime/neuro-kurisu/src/server/**` and `docs/maintenance/WORKPASS78_*`; otherwise later server-only changes could skip the workflow.
+
+These hardening changes are pending CI on the new PR head. The 25/25 result above applies only to the pre-hardening head.

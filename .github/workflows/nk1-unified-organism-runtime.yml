@@ -27,6 +27,8 @@ on:
     branches: [workpass70-source]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/**"
+      - "runtime/neuro-kurisu/src/server/**"
+      - "docs/maintenance/WORKPASS78_*"
       - "runtime/neuro-kurisu/src/organism/system/**"
       - "runtime/neuro-kurisu/src/organism/cognition/**"
       - "runtime/neuro-kurisu/src/organism/world/**"
