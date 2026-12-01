@@ -1,3 +1,15 @@
+## [NK1][Persistence] Bind runtime checkpoints to one Core generation (2026-11-30)
+
+- Reject owner payloads whose tick is ahead of the envelope `coreTick`, so a checkpoint can never carry world, cognitive-spine or risk/recovery state produced after the Core snapshot that stores it.
+- Reject a hash-valid envelope whose `coreTick` is ahead of the canonical Core state tick on restore and in diagnostics; lagging envelopes stay accepted, matching partial/hot checkpoint projections.
+- Declare `node:util.isDeepStrictEqual` in the runtime ambient shim: the owner restore readback added earlier failed a semantic `tsc` run with TS2305 and was invisible because CI only ran the syntax-only fallback.
+- Cover both boundaries with regressions (owner tick ahead of Core, envelope Core tick ahead of canonical state) and add the envelope codec to the focused workflow path filters.
+
+## [NK1][Tests] Await asynchronous runtime shutdown in durability regressions (2026-11-30)
+
+- `OrganismRuntime.stop()` is an awaited durability boundary, but five regressions still called it fire-and-forget and then deleted or rewrote the state directory. They exited 1 on an ENOENT or on a restore assertion that raced the pending flush: `big-pass-364-runtime-emergency-checkpoint`, `big-pass-325-recovery-autobiography`, `big-pass-326-recovery-causal-influence`, `big-pass-96-developmental-integration` and `p20-session-resume`.
+- `big-pass-301-mobile-state-economy` wrote its file sidecars and continuity ledger into the package root, appending to the tracked `b301-economy.continuity.jsonl`; it now runs in a temp directory and awaits both shutdowns.
+
 ## [NK1][Memory] Add reproducible bilingual external-holdout generator (2026-11-23)
 
 - Port the Wikipedia EN/RU holdout builder and expose it through `npm run build:memory:bilingual-holdout`.

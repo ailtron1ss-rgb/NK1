@@ -51,8 +51,13 @@ export function assertToolchainVersions({
 }) {
   const node = parseVersion(nodeVersion, 'Node.js');
   const npm = parseVersion(npmVersion, 'npm');
-  const python = parseVersion(pythonVersion, 'Python');
-  const expectedPython = String(expectedPythonVersion ?? '').trim().match(/^(\d+)\.(\d+)/);
+  const requirePython = expectedPythonVersion !== undefined
+    && expectedPythonVersion !== null
+    && String(expectedPythonVersion).trim() !== '';
+  const python = requirePython ? parseVersion(pythonVersion, 'Python') : null;
+  const expectedPython = requirePython
+    ? String(expectedPythonVersion).trim().match(/^(\d+)\.(\d+)/)
+    : null;
 
   if (!Number.isInteger(expectedNodeMajor) || expectedNodeMajor < 1) {
     throw new Error(`Invalid Node.js major pin: ${expectedNodeMajor}`);
@@ -63,8 +68,10 @@ export function assertToolchainVersions({
   if (npm.major < 10 || (npm.major === 10 && npm.minor < 8)) {
     throw new Error(`npm >=10.8.0 is required; found ${npmVersion}. Upgrade npm before installing dependencies.`);
   }
-  if (!expectedPython) throw new Error(`Invalid .python-version pin: ${JSON.stringify(expectedPythonVersion)}`);
-  if (python.major !== Number(expectedPython[1]) || python.minor !== Number(expectedPython[2])) {
+  if (requirePython && !expectedPython) {
+    throw new Error(`Invalid .python-version pin: ${JSON.stringify(expectedPythonVersion)}`);
+  }
+  if (requirePython && (python.major !== Number(expectedPython[1]) || python.minor !== Number(expectedPython[2]))) {
     throw new Error(`Python ${expectedPython[1]}.${expectedPython[2]}.x is required by .python-version; found ${pythonVersion}. Install/switch to the pinned Python version.`);
   }
 
@@ -129,3 +136,51 @@ export async function waitForHttpReady({
 
   throw new Error(`${serviceName} did not become ready within ${timeoutMs} ms (last result: ${lastFailure}).`);
 }
+
+/** Detect Termux without requiring a caller-supplied profile flag. */
+export function isTermuxEnvironment(env = process.env) {
+  const termuxVersion = String(env?.TERMUX_VERSION ?? '').trim();
+  const prefix = String(env?.PREFIX ?? '');
+  return termuxVersion.length > 0 || prefix.includes('/com.termux/');
+}
+
+/** Research bridge is optional on mobile; desktop behavior remains enabled by default. */
+export function researchBridgeEnabled(env = process.env) {
+  const override = String(env?.NK_DISABLE_RESEARCH_BRIDGE ?? '').trim();
+  if (override === '1') return false;
+  if (override === '0') return true;
+  return !isTermuxEnvironment(env);
+}
+
+/**
+ * Termux Node packages may follow the repository's declared engine floor rather
+ * than the desktop .nvmrc major pin. All workspaces declare Node >=22.12.0.
+ */
+export function assertTermuxToolchainVersions({
+  nodeVersion,
+  npmVersion,
+  pythonVersion,
+  expectedPythonVersion,
+}) {
+  const node = parseVersion(nodeVersion, 'Node.js');
+  const npm = parseVersion(npmVersion, 'npm');
+  if (node.major < 22 || (node.major === 22 && node.minor < 12)) {
+    throw new Error(`Node.js >=22.12.0 is required by the NK1 workspace engines; found ${nodeVersion}.`);
+  }
+  if (npm.major < 10 || (npm.major === 10 && npm.minor < 8)) {
+    throw new Error(`npm >=10.8.0 is required; found ${npmVersion}. Upgrade npm before installing dependencies.`);
+  }
+  let python = null;
+  if (expectedPythonVersion !== undefined && expectedPythonVersion !== null && String(expectedPythonVersion).trim() !== '') {
+    python = parseVersion(pythonVersion, 'Python');
+    const expectedPython = String(expectedPythonVersion).trim().match(/^(\d+)\.(\d+)/);
+    if (!expectedPython) {
+      throw new Error(`Invalid .python-version pin: ${JSON.stringify(expectedPythonVersion)}`);
+    }
+    if (python.major !== Number(expectedPython[1]) || python.minor !== Number(expectedPython[2])) {
+      throw new Error(`Python ${expectedPython[1]}.${expectedPython[2]}.x is required by .python-version; found ${pythonVersion}.`);
+    }
+  }
+  return { node, npm, python };
+}
+

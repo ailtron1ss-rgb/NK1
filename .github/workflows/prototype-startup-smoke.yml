@@ -2,7 +2,7 @@ name: NK1 clean prototype startup smoke
 
 on:
   push:
-    branches: [workpass70-source]
+    branches: [workpass70-source, revival/assembly]
     paths:
       - "package.json"
       - ".nvmrc"
@@ -17,8 +17,12 @@ on:
       - "tools/lib/super-startup.mjs"
       - "tools/lib/node-runtime.mjs"
       - "tools/super-install.mjs"
+      - "tools/super-install.test.mjs"
       - "tools/super-doctor.mjs"
       - "tools/super-gateway.mjs"
+      - "tools/research-disabled.mjs"
+      - "tools/research-disabled.test.mjs"
+      - "docs/PROTOTYPE_QUICKSTART_RU.md"
       - "tools/prototype-health-readiness-probe.mjs"
       - "tools/prototype-health-readiness-probe.test.mjs"
       - ".github/workflows/prototype-startup-smoke.yml"
@@ -38,8 +42,12 @@ on:
       - "tools/lib/super-startup.mjs"
       - "tools/lib/node-runtime.mjs"
       - "tools/super-install.mjs"
+      - "tools/super-install.test.mjs"
       - "tools/super-doctor.mjs"
       - "tools/super-gateway.mjs"
+      - "tools/research-disabled.mjs"
+      - "tools/research-disabled.test.mjs"
+      - "docs/PROTOTYPE_QUICKSTART_RU.md"
       - "tools/prototype-health-readiness-probe.mjs"
       - "tools/prototype-health-readiness-probe.test.mjs"
       - ".github/workflows/prototype-startup-smoke.yml"
@@ -95,8 +103,11 @@ jobs:
           console.log(JSON.stringify(result));
           NODE
 
-      - name: Exercise the launch guard regressions
+      - name: Exercise the launch guard and disabled research regressions
         run: npm run test:startup
+
+      - name: Exercise lockfile installer policies
+        run: node --test tools/super-install.test.mjs
 
       - name: Verify health readiness probe handles startup races
         run: node tools/prototype-health-readiness-probe.test.mjs
@@ -152,6 +163,64 @@ jobs:
 
           grep -F "[super] NeuroCore prototype is ready." "$log"
           echo "NK1_CLEAN_STARTUP_SMOKE=PASS"
+
+      - name: Termux mobile profile starts without Python research
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/neurocore-termux.log"
+          body="$RUNNER_TEMP/neurocore-termux-research.json"
+          setsid env TERMUX_VERSION=ci npm run termux:start >"$log" 2>&1 &
+          launcher_pid=$!
+
+          cleanup() {
+            kill -INT -- "-$launcher_pid" 2>/dev/null || true
+            for attempt in $(seq 1 30); do
+              if ! curl --silent http://127.0.0.1:8080/ >/dev/null \
+                && ! curl --silent http://127.0.0.1:8081/ >/dev/null \
+                && ! curl --silent http://127.0.0.1:3310/health >/dev/null \
+                && ! curl --silent http://127.0.0.1:8765/health >/dev/null; then
+                break
+              fi
+              sleep 1
+            done
+            wait "$launcher_pid" 2>/dev/null || true
+            echo "----- Termux profile log -----"
+            cat "$log" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for attempt in $(seq 1 180); do
+            if ! kill -0 "$launcher_pid" 2>/dev/null; then
+              echo "Termux profile exited before services became ready" >&2
+              cat "$log" >&2 || true
+              exit 1
+            fi
+            if curl --fail --silent http://127.0.0.1:3310/health >/dev/null \
+              && curl --fail --silent http://127.0.0.1:8765/health >/dev/null \
+              && curl --fail --silent http://127.0.0.1:8080/ >/dev/null; then
+              status="$(curl --silent --output "$body" --write-out '%{http_code}' http://127.0.0.1:8080/api/research/status)"
+              if [[ "$status" == "503" ]] \
+                && grep -Fq '"error":"research-bridge-disabled"' "$body" \
+                && grep -Fq "[research-disabled] ready" "$log" \
+                && grep -Fq "[super] NeuroCore prototype is ready." "$log"; then
+                ready=1
+                break
+              fi
+            fi
+            sleep 2
+          done
+
+          if [[ "$ready" != "1" ]]; then
+            echo "Termux profile did not keep core/UI ready while returning HTTP 503 for research" >&2
+            cat "$log" >&2 || true
+            cat "$body" >&2 || true
+            exit 1
+          fi
+
+          echo "NK1_TERMUX_MOBILE_STARTUP_SMOKE=PASS"
+          grep -F "[super] research endpoints return HTTP 503" "$log"
 
       - name: Development mode starts the same canonical runtime
         shell: bash

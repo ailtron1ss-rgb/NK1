@@ -16,7 +16,7 @@ await first.flush();
 const pre = first.core.recoveryAutobiographicalSnapshot();
 assert.equal(pre.watchdog.recoveryCount, 0);
 assert.equal(pre.recentRecoveryEvents.length, 0);
-first.stop();
+await first.stop();
 
 const second = make();
 await second.init();
@@ -47,7 +47,7 @@ assert.equal(after.watchdog.recoveryCount, 1);
 assert.equal(after.selfModel.recoveryCount, 1);
 assert(after.selfModel.continuityShock01 < post.selfModel.continuityShock01);
 assert(after.selfModel.postRecoveryIntegration01 > post.selfModel.postRecoveryIntegration01);
-second.stop();
+await second.stop();
 
 for (const suffix of ['.json','.world.json','.continuity.jsonl','.operational.jsonl','.json.bak','.world.json.bak','.world.json.tmp']) await rm(base+suffix,{force:true});
 console.log(JSON.stringify({

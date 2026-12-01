@@ -162,3 +162,79 @@ test('provides one canonical runtime launch spec for dev and prebuilt modes', ()
   });
   assert.ok(existsSync(spec.args[1]), 'the configured runtime entrypoint must exist in the repository');
 });
+
+test('detects Termux from its environment without requiring a manual profile flag', () => {
+  assert.equal(startupApi.isTermuxEnvironment({
+    TERMUX_VERSION: '0.118.1',
+    PREFIX: '/data/data/com.termux/files/usr',
+  }), true);
+  assert.equal(startupApi.isTermuxEnvironment({
+    PREFIX: '/data/data/com.termux/files/usr',
+  }), true);
+  assert.equal(startupApi.isTermuxEnvironment({ HOME: '/home/user' }), false);
+});
+
+test('enables the research bridge by default on desktop and disables it by default on Termux', () => {
+  assert.equal(startupApi.researchBridgeEnabled({ HOME: '/home/user' }), true);
+  assert.equal(startupApi.researchBridgeEnabled({
+    TERMUX_VERSION: '0.118.1',
+    PREFIX: '/data/data/com.termux/files/usr',
+  }), false);
+  assert.equal(startupApi.researchBridgeEnabled({
+    TERMUX_VERSION: '0.118.1',
+    NK_DISABLE_RESEARCH_BRIDGE: '0',
+  }), true);
+  assert.equal(startupApi.researchBridgeEnabled({
+    HOME: '/home/user',
+    NK_DISABLE_RESEARCH_BRIDGE: '1',
+  }), false);
+});
+
+test('accepts Termux Node versions at the declared workspace engine floor', () => {
+  const result = startupApi.assertTermuxToolchainVersions({
+    nodeVersion: 'v22.12.0',
+    npmVersion: '10.9.2',
+  });
+  assert.equal(result.node.major, 22);
+  assert.equal(result.node.minor, 12);
+  assert.equal(result.python, null);
+  const researchEnabled = startupApi.assertTermuxToolchainVersions({
+    nodeVersion: 'v22.12.0',
+    npmVersion: '10.9.2',
+    pythonVersion: 'Python 3.11.8',
+    expectedPythonVersion: '3.11',
+  });
+  assert.equal(researchEnabled.python.minor, 11);
+  assert.throws(() => startupApi.assertTermuxToolchainVersions({
+    nodeVersion: 'v22.12.0',
+    npmVersion: '10.9.2',
+    pythonVersion: 'Python 3.12.0',
+    expectedPythonVersion: '3.11',
+  }), /Python 3\.11\.x is required/);
+  assert.throws(() => startupApi.assertTermuxToolchainVersions({
+    nodeVersion: 'v22.11.0',
+    npmVersion: '10.9.2',
+  }), /Node\.js >=22\.12\.0 is required/);
+  assert.throws(() => startupApi.assertTermuxToolchainVersions({
+    nodeVersion: 'v24.1.0',
+    npmVersion: '10.7.9',
+  }), /npm >=10\.8\.0 is required/);
+});
+
+test('desktop toolchain can omit Python only when its research bridge is disabled', () => {
+  const result = assertToolchainVersions({
+    nodeVersion: 'v24.1.2',
+    npmVersion: '10.9.0',
+    expectedNodeMajor: 24,
+    expectedPythonVersion: null,
+  });
+  assert.equal(result.python, null);
+  assert.throws(() => assertToolchainVersions({
+    nodeVersion: 'v24.1.2',
+    npmVersion: '10.9.0',
+    pythonVersion: 'Python 3.12.0',
+    expectedNodeMajor: 24,
+    expectedPythonVersion: '3.11',
+  }), /Python 3\.11\.x is required/);
+});
+

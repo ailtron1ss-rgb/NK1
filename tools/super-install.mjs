@@ -4,13 +4,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { matchesNodePin, versionAtLeast, MIN_NPM_VERSION } from './runtime-pin.mjs';
+import { assertTermuxToolchainVersions, isTermuxEnvironment } from './lib/super-startup.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const termux = isTermuxEnvironment();
 const nodePin = readFileSync(path.join(root, '.nvmrc'), 'utf8').trim();
-if (!matchesNodePin(nodePin, process.versions.node)) {
-  console.error(`SUPER_INSTALL=FAIL reason=node-version-mismatch expected=${nodePin || 'valid .nvmrc pin'} actual=${process.version}`);
-  process.exit(1);
-}
 let npmVersion;
 try {
   npmVersion = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
@@ -18,9 +16,23 @@ try {
   console.error(`SUPER_INSTALL=FAIL reason=npm-version-unavailable message=${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
-if (!versionAtLeast(npmVersion, MIN_NPM_VERSION)) {
-  console.error(`SUPER_INSTALL=FAIL reason=npm-version-required expected=>=${MIN_NPM_VERSION} actual=${npmVersion || 'missing'}`);
-  process.exit(1);
+if (termux) {
+  try {
+    assertTermuxToolchainVersions({ nodeVersion: process.version, npmVersion });
+  } catch (error) {
+    console.error(`SUPER_INSTALL=FAIL reason=termux-toolchain-invalid message=${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+  console.log(`SUPER_INSTALL=TERMUX node=${process.version} npm=${npmVersion}; accepting workspace Node engine floor >=22.12.0`);
+} else {
+  if (!matchesNodePin(nodePin, process.versions.node)) {
+    console.error(`SUPER_INSTALL=FAIL reason=node-version-mismatch expected=${nodePin || 'valid .nvmrc pin'} actual=${process.version}`);
+    process.exit(1);
+  }
+  if (!versionAtLeast(npmVersion, MIN_NPM_VERSION)) {
+    console.error(`SUPER_INSTALL=FAIL reason=npm-version-required expected=>=${MIN_NPM_VERSION} actual=${npmVersion || 'missing'}`);
+    process.exit(1);
+  }
 }
 
 const workspaces = [

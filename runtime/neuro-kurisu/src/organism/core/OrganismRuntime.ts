@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { NekoPluginVoiceTranscriptBridge } from '../integration/neko/NekoPluginVoiceTranscriptBridge.ts';
 import type { NekoAsrProviderPort } from '../integration/neko/NekoAsrTranscriptAdapter.ts';
 import { assertCognitiveCycleBoundaryInput } from './CognitiveCycleBoundary.ts';
@@ -636,6 +637,14 @@ export class OrganismRuntime {
     let journalOffset: RuntimeCheckpointJournalCursor;
     if (typeof this.journal.cursor === 'function') {
       journalOffset = await this.journal.cursor();
+      if (process.env.NODE_ENV === 'production') {
+        if (journalOffset.fileSynced !== true) {
+          throw new Error('runtime-checkpoint-operational-journal-not-fsynced');
+        }
+        if (journalOffset.directorySynced !== true) {
+          throw new Error('runtime-checkpoint-operational-journal-directory-not-fsynced');
+        }
+      }
     } else {
       if (process.env.NODE_ENV === 'production') {
         throw new Error('runtime-checkpoint-durable-journal-cursor-required');
@@ -682,6 +691,23 @@ export class OrganismRuntime {
       this.unifiedCycle.restoreRiskAwareRecovery(snapshots.riskAwareRecovery);
       if (this.cognitiveImmuneSystem && snapshots.cognitiveHealth !== null) {
         this.cognitiveImmuneSystem.restore(snapshots.cognitiveHealth);
+      }
+      // Restore methods may normalize, drop, or silently reject malformed state.
+      // Hash validation proves the bytes were preserved; readback proves each owner
+      // actually accepted the complete canonical snapshot.
+      const restoredOwners: Array<readonly [string, unknown, unknown]> = [
+        ['world', this.environment.persisted(), snapshots.world],
+        ['openLoop', this.openLoopRadar.snapshot(), snapshots.openLoop],
+        ['cognitiveSpine', this.cognitiveSpineScheduler.snapshot(), snapshots.cognitiveSpine],
+        ['riskAwareRecovery', this.unifiedCycle.riskAwareRecoverySnapshot(), snapshots.riskAwareRecovery],
+      ];
+      if (snapshots.cognitiveHealth !== null && this.cognitiveImmuneSystem) {
+        restoredOwners.push(['cognitiveHealth', this.cognitiveImmuneSystem.snapshot(), snapshots.cognitiveHealth]);
+      }
+      for (const [owner, actual, expected] of restoredOwners) {
+        if (!isDeepStrictEqual(actual, expected)) {
+          throw new Error(`runtime-checkpoint-owner-restore-readback-mismatch:${owner}`);
+        }
       }
     } catch (error) {
       const rollbackErrors: unknown[] = [];
@@ -2257,14 +2283,50 @@ export class OrganismRuntime {
   /** Read-only bounded health state, including evidence-linked alerts and audit history. */
   cognitiveHealthSnapshot() { return this.cognitiveImmuneSystem?.healthSnapshot() ?? null; }
 
+  /**
+   * Commit the Runtime-owned CognitiveHealth snapshot into the canonical Core envelope
+   * before updating its legacy sidecar. The envelope is authoritative on restart.
+   */
+  private async persistCognitiveHealthState(
+    system: RuntimeCognitiveHealthMonitor,
+    previous: unknown,
+    tick: number,
+    operation: string,
+  ): Promise<void> {
+    try {
+      await this.core.flush();
+    } catch (error) {
+      // The owner mutation was not committed to the canonical generation.
+      system.restore(previous);
+      await this.journal.write('warn', 'runtime.cognitive-health.persist-failed', {
+        tick,
+        operation,
+        message: String((error as any)?.message ?? error).slice(0, 180),
+      }).catch(() => {});
+      throw error;
+    }
+    // Sidecar is a compatibility mirror, not the commit authority. A mirror failure
+    // must not roll back a canonical checkpoint that has already committed.
+    await this.cognitiveImmuneStore.save(system.snapshot()).catch(async error => {
+      await this.journal.write('warn', 'runtime.cognitive-health.sidecar-mirror-failed', {
+        tick,
+        operation,
+        message: String((error as any)?.message ?? error).slice(0, 180),
+      }).catch(() => {});
+    });
+  }
+
   /** Feed canonical ledger projections into the runtime-owned health monitor and persist accepted observations. */
   async inspectCognitiveHealth(input:RuntimeCognitiveHealthInput):Promise<RuntimeCognitiveHealthInspectionResult> {
     return this.enqueue(async()=>{
       if(!this.initialized)throw new Error('organism-runtime-not-initialized');
       const system=this.cognitiveImmuneSystem;
       if(!system)throw new Error('cognitive-health-monitor-not-configured');
+      const previous=system.snapshot();
       const result=system.inspectHealth(input);
-      if(result.observationAccepted)await this.cognitiveImmuneStore.save(system.snapshot());
+      if(result.observationAccepted) {
+        await this.persistCognitiveHealthState(system, previous, result.tick, 'manual-inspection');
+      }
       return result;
     });
   }
@@ -2275,8 +2337,11 @@ export class OrganismRuntime {
       if(!this.initialized)throw new Error('organism-runtime-not-initialized');
       const system=this.cognitiveImmuneSystem;
       if(!system)throw new Error('cognitive-health-monitor-not-configured');
+      const previous=system.snapshot();
       const reviewed=system.reviewHealthSignal(id,verdict,reviewer,evidenceRef);
-      if(reviewed)await this.cognitiveImmuneStore.save(system.snapshot());
+      if(reviewed) {
+        await this.persistCognitiveHealthState(system, previous, system.healthSnapshot()?.lastTick ?? 0, 'signal-review');
+      }
       return reviewed;
     });
   }
@@ -2300,12 +2365,19 @@ export class OrganismRuntime {
         return;
       }
       if(!input)return; // Missing evidence is unknown, never a healthy/recovery sample.
+      const previous=system.snapshot();
       const result=system.inspectHealth({...input,tick});
       if(!result.observationAccepted)return;
       // Avoid an fsync on every mobile tick. Persist signal transitions immediately,
       // otherwise checkpoint the bounded observation stream every eighth organism tick.
-      if(result.newSignals.length||result.recoveredSignals.length||tick%8===0)
-        await this.cognitiveImmuneStore.save(system.snapshot());
+      // Core must commit the same owner generation before the sidecar mirror advances.
+      if(result.newSignals.length||result.recoveredSignals.length||tick%8===0) {
+        try {
+          await this.persistCognitiveHealthState(system, previous, tick, 'runtime-inspection');
+        } catch {
+          return;
+        }
+      }
       if(result.newSignals.length||result.recoveredSignals.length){
         await this.journal.write(result.healthStatus==='critical'?'error':'warn','runtime.cognitive-health.changed',{
           tick,status:result.healthStatus,score01:result.score01,coverage01:result.coverage01,

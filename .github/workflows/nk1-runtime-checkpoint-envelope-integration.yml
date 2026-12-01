@@ -2,19 +2,21 @@ name: NK1 P0 runtime checkpoint envelope integration
 
 on:
   pull_request:
-    branches: [workpass70-source]
+    branches: [workpass70-source, revival/assembly]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
       - "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts"
+      - "runtime/neuro-kurisu/src/organism/system/RuntimeCheckpointEnvelope.ts"
       - "runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts"
       - "runtime/neuro-kurisu/tests/runtime-checkpoint-envelope-integration-20261129.mjs"
       - "runtime/neuro-kurisu/package.json"
       - ".github/workflows/nk1-runtime-checkpoint-envelope-integration.yml"
   push:
-    branches: [workpass70-source]
+    branches: [workpass70-source, revival/assembly]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
       - "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts"
+      - "runtime/neuro-kurisu/src/organism/system/RuntimeCheckpointEnvelope.ts"
       - "runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts"
       - "runtime/neuro-kurisu/tests/runtime-checkpoint-envelope-integration-20261129.mjs"
       - "runtime/neuro-kurisu/package.json"

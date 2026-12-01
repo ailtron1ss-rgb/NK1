@@ -115,6 +115,29 @@ await store.save({tick:3,identity:'interrupted-next-primary'});`;
   assert.deepEqual(JSON.parse(await readFile(strictBackupPath,'utf8')),{tick:2,identity:'new-primary'});
   assert.deepEqual(JSON.parse(await readFile(strictBackupPath+'.bak','utf8')),{tick:1,identity:'durable-before-rotation'});
 
+  // Production must never downgrade canonical state durability to best-effort,
+  // even when a caller explicitly requests strictDirectoryFsync:false.
+  const previousNodeEnvProductionDefault=process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV='production';
+    const productionDefaultPath=join(dir,'production-default-directory-fsync.json');
+    const productionDefaultStore=new FileStateStore(productionDefaultPath,{
+      encoding:'json',strictDirectoryFsync:false,
+    });
+    assert.equal(productionDefaultStore.strictDirectoryFsync,true,
+      'production mode must force strict directory fsync despite an explicit false option');
+    productionDefaultStore.syncParentDirectory=async()=>{ throw new Error('injected-production-directory-fsync-failure'); };
+    await assert.rejects(
+      productionDefaultStore.save({tick:1,identity:'production-directory-sync-required'}),
+      /directory-fsync-required:injected-production-directory-fsync-failure/,
+    );
+    assert.equal(productionDefaultStore.metrics().saves,0,
+      'a production state write without directory fsync must not be accounted as durable');
+  } finally {
+    if(previousNodeEnvProductionDefault===undefined)delete process.env.NODE_ENV;
+    else process.env.NODE_ENV=previousNodeEnvProductionDefault;
+  }
+
   // Non-strict mode remains best-effort for filesystems that reject directory fsync.
   const bestEffortPath=join(dir,'best-effort-directory-fsync.json');
   const bestEffortStore=new FileStateStore(bestEffortPath,{

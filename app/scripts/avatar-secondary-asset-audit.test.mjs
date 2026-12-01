@@ -106,6 +106,43 @@ test("audit fails honestly when a model has only its primary skeleton and facial
   assert.ok(report.warnings.includes("no-tagged-neural-fabric"));
 });
 
+test("primary humanoid limb bones are not reported as unclassified secondary bones", () => {
+  const root = node("Scene");
+  const primaryHumanoidBones = [
+    "hips",
+    "spine",
+    "chest",
+    "neck",
+    "head",
+    "leftShoulder",
+    "leftUpperArm",
+    "leftLowerArm",
+    "leftHand",
+    "rightShoulder",
+    "rightUpperArm",
+    "rightLowerArm",
+    "rightHand",
+    "leftUpperLeg",
+    "leftLowerLeg",
+    "leftFoot",
+    "rightUpperLeg",
+    "rightLowerLeg",
+    "rightFoot",
+  ];
+  for (const name of primaryHumanoidBones) attach(root, node(name, { isBone: true }));
+  attach(root, node("Bone.001", { isBone: true }));
+
+  const report = auditAvatarSecondaryScene(root);
+  assert.equal(report.totalBoneCount, 20);
+  assert.equal(report.recognizedBoneCount, 0,
+    "primary humanoid bones are not secondary hair/garment physics chains");
+  assert.equal(report.primaryHumanoidBoneCount, primaryHumanoidBones.length);
+  assert.equal(report.unclassifiedBoneCount, 1);
+  assert.deepEqual(report.unclassifiedBoneNames, ["Bone.001"]);
+  assert.equal(report.secondaryPhysicsReady, false);
+  assert.ok(report.warnings.includes("no-secondary-bone-chains"));
+});
+
 test("audit keeps duplicate-named bones distinct and ignores detached or cyclic scene nodes safely", () => {
   const root = node("Scene");
   const first = attach(root, node("HairLockL_Mid", { isBone: true }));

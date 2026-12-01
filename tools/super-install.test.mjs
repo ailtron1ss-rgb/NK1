@@ -22,6 +22,7 @@ function processIsRunning(pid) {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const installerSource = path.join(repoRoot, 'tools/super-install.mjs');
 const runtimePinSource = path.join(repoRoot, 'tools/runtime-pin.mjs');
+const startupPolicySource = path.join(repoRoot, 'tools/lib/super-startup.mjs');
 
 async function createFixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'nk-super-install-'));
@@ -33,6 +34,7 @@ async function createFixture(t) {
   for (const dir of [tools, path.join(tools, 'lib'), app, runtime, fakeBin]) await mkdir(dir, { recursive: true });
   await writeFile(path.join(tools, 'super-install.mjs'), await readFile(installerSource));
   await writeFile(path.join(tools, 'runtime-pin.mjs'), await readFile(runtimePinSource));
+  await writeFile(path.join(tools, 'lib/super-startup.mjs'), await readFile(startupPolicySource));
   await writeFile(path.join(root, '.nvmrc'), '24\n');
   for (const [dir, name, version] of [[app, 'app-builder-workspace', '1.0.0'], [runtime, 'neuro-kurisu-organism-evolution', '1.0.0']]) {
     await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name, version }, null, 2));
@@ -126,3 +128,17 @@ test('installer deadline kills the complete npm process group and exits fail-fas
   }
   assert.equal(stillAlive, false, `npm descendant ${pid} must not survive installer timeout`);
 });
+
+test('Termux installer accepts the workspace Node engine floor instead of requiring the desktop .nvmrc major', async t => {
+  const f = await createFixture(t);
+  const result = run(f, {
+    TERMUX_VERSION: '0.118.1',
+    PREFIX: '/data/data/com.termux/files/usr',
+  });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /SUPER_INSTALL=TERMUX/);
+  assert.match(result.stdout, /SUPER_INSTALL=PASS workspaces=2 lockfiles=2/);
+  const rows = (await readFile(f.log, 'utf8')).trim().split('\n');
+  assert.equal(rows.length, 2);
+});
+

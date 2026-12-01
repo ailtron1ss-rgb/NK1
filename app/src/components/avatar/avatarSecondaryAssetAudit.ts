@@ -3,6 +3,7 @@ import {
   resolveAvatarDynamicsBoneRole,
   type AvatarDynamicsRole,
 } from "./avatarNeuroAdaptiveDynamics.ts";
+import { auditHumanoidRig } from "./vrmHumanoidRigAudit.ts";
 
 const MAX_SCENE_NODES = 50_000;
 const MAX_AUDIT_BONES = 20_000;
@@ -62,6 +63,7 @@ export interface AvatarSecondaryMorphChannel {
 export interface AvatarSecondaryAssetAudit {
   schemaVersion: 1;
   totalBoneCount: number;
+  primaryHumanoidBoneCount: number;
   recognizedBoneCount: number;
   unclassifiedBoneCount: number;
   unclassifiedBoneNames: readonly string[];
@@ -300,10 +302,43 @@ export function auditAvatarSecondaryAssetDescriptor(
 
   const recognizedBoneCount = classified.length;
   const recognizedIds = new Set(classified.map(({ bone }) => bone.id));
+
+  // Keep the identity rig separate from secondary hair/garment physics chains.
+  // Reuse the canonical humanoid alias audit so GLB/VRM and live-scene checks
+  // agree on which named bones belong to the primary skeleton.
+  type HumanoidAuditNode = {
+    name: string;
+    isBone: true;
+    parent: HumanoidAuditNode | null;
+  };
+  const humanoidNodesById = new Map<string, HumanoidAuditNode>();
+  const humanoidIdByNode = new Map<HumanoidAuditNode, string>();
+  for (const bone of bones) {
+    if (recognizedIds.has(bone.id)) continue;
+    const node: HumanoidAuditNode = { name: bone.name, isBone: true, parent: null };
+    humanoidNodesById.set(bone.id, node);
+    humanoidIdByNode.set(node, bone.id);
+  }
+  for (const bone of bones) {
+    const node = humanoidNodesById.get(bone.id);
+    if (!node || !bone.parentId) continue;
+    node.parent = humanoidNodesById.get(bone.parentId) ?? null;
+  }
+  const humanoidAudit = auditHumanoidRig([...humanoidNodesById.values()]);
+  const primaryHumanoidIds = new Set(
+    Object.values(humanoidAudit.nodes)
+      .map((node) => humanoidIdByNode.get(node as HumanoidAuditNode))
+      .filter((id): id is string => typeof id === "string"),
+  );
+  const primaryHumanoidBoneCount = primaryHumanoidIds.size;
+
   const excludedName = /^(root|armature|skeleton|hips|pelvis|spine|chest|neck|head|jaw|eye|face)/i;
   const pinnedName = /(anchor|pinned|pinroot|base|root|attach)$/i;
   const unclassifiedBoneNames = [...new Set(bones
-    .filter((bone) => !recognizedIds.has(bone.id) && !excludedName.test(bone.name) && !pinnedName.test(bone.name))
+    .filter((bone) => !recognizedIds.has(bone.id)
+      && !primaryHumanoidIds.has(bone.id)
+      && !excludedName.test(bone.name)
+      && !pinnedName.test(bone.name))
     .map((bone) => bone.name))].slice(0, 24);
   const warnings: string[] = [];
   if (recognizedBoneCount === 0) warnings.push("no-secondary-bone-chains");
@@ -321,8 +356,9 @@ export function auditAvatarSecondaryAssetDescriptor(
   return Object.freeze({
     schemaVersion: 1,
     totalBoneCount: bones.length,
+    primaryHumanoidBoneCount,
     recognizedBoneCount,
-    unclassifiedBoneCount: Math.max(0, bones.length - recognizedBoneCount),
+    unclassifiedBoneCount: Math.max(0, bones.length - recognizedBoneCount - primaryHumanoidBoneCount),
     unclassifiedBoneNames: Object.freeze(unclassifiedBoneNames),
     byRole,
     ...meshRoleAudit,
