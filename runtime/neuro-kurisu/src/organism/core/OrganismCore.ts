@@ -3550,8 +3550,8 @@ export class OrganismCore {
         channel: string;
         payload: unknown;
     }) { const row = this.hexisAdaptation.enqueueOutbox(input); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return row; }
-    hexisClaimOutbox(id: string) { const row = this.hexisAdaptation.claimOutbox(id); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return row; }
-    hexisAckOutbox(id: string, published: boolean, error?: string) { const row = this.hexisAdaptation.ackOutbox(id, published, error); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return row; }
+    hexisClaimOutbox(id: string, leaseMs?: number) { const row = this.hexisAdaptation.claimOutbox(id, leaseMs); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return row; }
+    hexisAckOutbox(id: string, leaseToken: string, published: boolean, error?: string) { const row = this.hexisAdaptation.ackOutbox(id, leaseToken, published, error); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return row; }
     hexisReclaimOutbox(maxAgeMs?: number) { const count = this.hexisAdaptation.reclaimOutbox(maxAgeMs); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return { reclaimed: count, diagnostics: this.hexisAdaptation.diagnostics() }; }
     hexisGrantConnectorPolicy(input: Parameters<import('../integration/hexis/HexisAdaptationFabric.ts').HexisAdaptationFabric['grantConnectorPolicy']>[0]) { const row = this.hexisAdaptation.grantConnectorPolicy(input); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return row; }
     hexisRevokeConnectorPolicy(id: string) { const ok = this.hexisAdaptation.revokeConnectorPolicy(id); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return ok; }
@@ -3564,7 +3564,7 @@ export class OrganismCore {
         requiresApproval?: boolean;
     }) { const row = this.hexisAdaptation.planExecution(input); this.persisted.system.hexisAdaptation = this.hexisAdaptation.snapshot(); return row; }
     hexisAdaptationSnapshot() { return this.hexisAdaptation.snapshot(); }
-    hexisOutbox() { return this.hexisAdaptation.snapshot().outbox; }
+    hexisOutbox() { return this.hexisAdaptation.snapshot().outbox.map(({ leaseToken: _leaseToken, ...entry }) => entry); }
     luminaExactSearch(query: string, limit = 12) {
         const records = [
             ...this.persisted.memories.map(m => ({ id: m.id, kind: 'memory' as const, text: m.summary, at: m.createdAt, source: 'canonical-memory' })),
