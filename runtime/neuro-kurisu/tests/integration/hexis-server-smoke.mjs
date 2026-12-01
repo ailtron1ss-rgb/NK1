@@ -199,6 +199,54 @@ try {
   if (!claim.ok || claim.result?.status !== 'publishing') throw new Error('hexis-outbox-claim');
   const ack = await (await post('/api/organism/integration/hexis/outbox/ack', { id: out.result.id, published: true })).json();
   if (!ack.ok || ack.result?.status !== 'published') throw new Error('hexis-outbox-ack');
+
+  // Concurrent independent writes must share the Runtime mutation queue and
+  // both survive the checkpoint/restart boundary.
+  const concurrentOutboxPayloads = [
+    { idempotencyKey: 'server-smoke-hexis-concurrent-a', kind: 'notify', channel: 'telegram', payload: { text: 'concurrent-a' } },
+    { idempotencyKey: 'server-smoke-hexis-concurrent-b', kind: 'notify', channel: 'telegram', payload: { text: 'concurrent-b' } },
+  ];
+  const concurrentOutboxResults = await Promise.all(concurrentOutboxPayloads.map(async payload => {
+    const response = await post('/api/organism/integration/hexis/outbox/enqueue', payload);
+    return { status: response.status, body: await response.json() };
+  }));
+  for (const result of concurrentOutboxResults) {
+    if (result.status !== 200 || !result.body.ok || !result.body.result?.id) {
+      throw new Error('hexis-concurrent-outbox-enqueue:' + JSON.stringify(result));
+    }
+  }
+  const concurrentOutboxIds = concurrentOutboxResults.map(result => result.body.result.id);
+  if (new Set(concurrentOutboxIds).size !== 2) throw new Error('hexis-concurrent-outbox-identities-must-be-distinct');
+  const beforeConcurrentRestart = await (await fetch(base + '/api/organism/integration/hexis/outbox')).json();
+  for (const id of concurrentOutboxIds) {
+    if (!beforeConcurrentRestart.ok || !beforeConcurrentRestart.outbox?.some(entry => entry.id === id)) {
+      throw new Error('hexis-concurrent-outbox-missing-before-restart:' + id);
+    }
+  }
+
+  await stopChild(restartedChild);
+  restartedChild = null;
+  restartedOutput = '';
+  restartedChild = spawn(process.execPath, ['--experimental-strip-types', 'src/server/server.mjs'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  restartedChild.stdout.on('data', d => restartedOutput += d);
+  restartedChild.stderr.on('data', d => restartedOutput += d);
+  let concurrentRestartReady = false;
+  for (let i = 0; i < 180; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      const response = await fetch(base + '/api/health');
+      const data = await response.json();
+      if (response.ok && data.ready === true) { concurrentRestartReady = true; break; }
+    } catch {}
+  }
+  if (!concurrentRestartReady) throw new Error('hexis-concurrent-restart-not-ready:' + restartedOutput.slice(-1200));
+  const afterConcurrentRestart = await (await fetch(base + '/api/organism/integration/hexis/outbox')).json();
+  for (const id of concurrentOutboxIds) {
+    if (!afterConcurrentRestart.ok || !afterConcurrentRestart.outbox?.some(entry => entry.id === id)) {
+      throw new Error('hexis-concurrent-outbox-lost-after-restart:' + id);
+    }
+  }
+  console.log('HEXIS_CONCURRENT_OUTBOX=PASS');
   console.log('HEXIS_SERVER_SMOKE=PASS');
 } finally {
   // Both server processes must be fully reaped before deleting their shared
