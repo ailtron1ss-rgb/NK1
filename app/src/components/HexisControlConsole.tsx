@@ -331,7 +331,10 @@ export function HexisControlConsole() {
                 throw new Error("Server returned an invalid or expired outbox lease.");
               }
               setOutboxLease({ id: outboxId, token: lease.leaseToken, expiresAt });
-              return response;
+              return {
+                ...response,
+                result: { ...lease, leaseToken: "[stored in memory]" },
+              };
             })}>Claim lease</Button>
             <Button disabled={busy || !activeOutboxLease} onClick={() => void run("ACK outbox", async () => {
               const response = await neuroApi.hexisOutboxAck(activeOutboxLease!.id, activeOutboxLease!.token, true);
