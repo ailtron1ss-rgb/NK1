@@ -3,7 +3,6 @@ const NON_SERIALIZED_POST_PATHS = new Set([
   // intentionally remain outside it while waiting on remote/device I/O.
   '/api/organism/learning/compound-repair-revision',
   '/api/organism/integration/web/validate',
-  '/api/organism/integration/outbound',
   '/api/organism/voice/speak',
   '/api/organism/voice/listen',
   '/api/organism/voice/interrupt',
