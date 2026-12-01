@@ -11,6 +11,7 @@ on:
       - "runtime/neuro-kurisu/tests/runtime-stop-durability-20261127.mjs"
       - "runtime/neuro-kurisu/tests/server-smoke.mjs"
       - "runtime/neuro-kurisu/package.json"
+      - "runtime/neuro-kurisu/package-lock.json"
       - ".github/workflows/nk1-runtime-stop-durability-receipt.yml"
   push:
     branches: [revival/assembly]
@@ -22,6 +23,7 @@ on:
       - "runtime/neuro-kurisu/tests/runtime-stop-durability-20261127.mjs"
       - "runtime/neuro-kurisu/tests/server-smoke.mjs"
       - "runtime/neuro-kurisu/package.json"
+      - "runtime/neuro-kurisu/package-lock.json"
       - ".github/workflows/nk1-runtime-stop-durability-receipt.yml"
   workflow_dispatch:
 
