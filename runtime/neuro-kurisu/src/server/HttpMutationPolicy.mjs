@@ -23,6 +23,9 @@ const MUTATING_GET_PATHS = new Set([
   '/api/organism/integration/capability/authorize',
   '/api/organism/integration/search',
   '/api/organism/integration/pma',
+  // Read-after-write consistency: do not expose an outbox snapshot while an
+  // enqueue/claim/ack transaction is still awaiting its durable flush.
+  '/api/organism/integration/hexis/outbox',
 ]);
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
