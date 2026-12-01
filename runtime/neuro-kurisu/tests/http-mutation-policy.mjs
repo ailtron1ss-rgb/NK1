@@ -43,6 +43,7 @@ test('legacy state-changing GET routes are serialized while ordinary reads are n
     '/api/organism/integration/capability/authorize',
     '/api/organism/integration/search',
     '/api/organism/integration/pma',
+    '/api/organism/integration/hexis/outbox',
   ]) assert.equal(shouldSerializeHttpMutation('GET', path), true, path);
 
   for (const path of ['/health', '/api/health', '/api/organism/status', '/api/organism/avatar']) {
