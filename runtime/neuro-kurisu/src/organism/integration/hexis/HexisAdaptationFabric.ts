@@ -722,7 +722,10 @@ export class HexisAdaptationFabric {
     }
     reclaimOutbox(maxAgeMs = 60000): number {
         const at = nowMs();
-        const cutoff = at - Math.max(1000, Math.min(86_400_000, maxAgeMs));
+        const boundedAge = Number.isSafeInteger(maxAgeMs)
+            ? Math.max(1_000, Math.min(86_400_000, maxAgeMs))
+            : 60_000;
+        const cutoff = at - boundedAge;
         let count = 0;
         for (const entry of this.state.outbox) {
             if (entry.status !== 'publishing') continue;
