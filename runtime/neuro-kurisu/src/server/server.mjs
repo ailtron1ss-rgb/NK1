@@ -1534,19 +1534,42 @@ async function routeInner(req, res) {
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/outbox/claim') {
             const input = await body(req);
-            const result = runtime.core.hexisClaimOutbox(String(input.id || ''));
+            const id = String(input.id || '').trim();
+            const leaseMs = input.leaseMs === undefined ? 30_000 : Number(input.leaseMs);
+            if (!id) return json(res, 400, { ok: false, error: 'outbox-id-required' });
+            if (!Number.isSafeInteger(leaseMs) || leaseMs < 1_000 || leaseMs > 300_000) {
+                return json(res, 400, { ok: false, error: 'outbox-lease-duration-invalid', minLeaseMs: 1_000, maxLeaseMs: 300_000 });
+            }
+            const result = runtime.core.hexisClaimOutbox(id, leaseMs);
             await runtime.flushState();
-            return json(res, 200, { ok: Boolean(result), result });
+            if (!result) {
+                const exists = runtime.core.hexisOutbox().some(entry => entry.id === id);
+                return json(res, exists ? 409 : 404, {
+                    ok: false,
+                    error: exists ? 'outbox-lease-unavailable' : 'outbox-entry-not-found',
+                });
+            }
+            return json(res, 200, { ok: true, result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/outbox/ack') {
             const input = await body(req);
-            const result = runtime.core.hexisAckOutbox(String(input.id || ''), input.published === true, input.error ? String(input.error) : undefined);
+            const id = String(input.id || '').trim();
+            const leaseToken = typeof input.leaseToken === 'string' ? input.leaseToken.trim() : '';
+            if (!id) return json(res, 400, { ok: false, error: 'outbox-id-required' });
+            if (!leaseToken) return json(res, 400, { ok: false, error: 'outbox-lease-token-required' });
+            if (typeof input.published !== 'boolean') return json(res, 400, { ok: false, error: 'outbox-published-flag-required' });
+            const result = runtime.core.hexisAckOutbox(id, leaseToken, input.published, input.error ? String(input.error) : undefined);
             await runtime.flushState();
-            return json(res, 200, { ok: Boolean(result), result });
+            if (!result) return json(res, 409, { ok: false, error: 'outbox-lease-mismatch-or-expired' });
+            return json(res, 200, { ok: true, result });
         }
         if (req.method === 'POST' && url.pathname === '/api/organism/integration/hexis/outbox/reclaim') {
             const input = await body(req);
-            const result = runtime.core.hexisReclaimOutbox(Math.max(1000, Math.min(86400000, Number(input.maxAgeMs || 60000))));
+            const requestedMaxAge = input.maxAgeMs === undefined ? 60_000 : Number(input.maxAgeMs);
+            if (!Number.isSafeInteger(requestedMaxAge) || requestedMaxAge < 1_000 || requestedMaxAge > 86_400_000) {
+                return json(res, 400, { ok: false, error: 'outbox-reclaim-age-invalid', minAgeMs: 1_000, maxAgeMs: 86_400_000 });
+            }
+            const result = runtime.core.hexisReclaimOutbox(requestedMaxAge);
             await runtime.flushState();
             return json(res, 200, { ok: true, ...result });
         }
