@@ -17,6 +17,7 @@ import { createSkillPromotionApprovalPayload, createSkillRollbackApprovalPayload
 import { ProcessLock } from '../organism/persistence/ProcessLock.ts';
 import { FileStateStore } from '../organism/persistence/FileStateStore.ts';
 import { idempotencyPreflightHttpStatus } from './idempotency-response.mjs';
+import { shouldSerializeHttpMutation } from './HttpMutationPolicy.mjs';
 import { hexisEvidenceHttpStatus } from './hexis-evidence-http-status.mjs';
 import { LocalLanguageBackendPolicy } from './local-language-backend-policy.mjs';
 import { RELEASE_CONTRACT } from '../organism/system/ReleaseContract.ts';
@@ -673,7 +674,7 @@ async function generateLanguage(request) {
     }
     return { ...localFallback(request), failures };
 }
-async function route(req, res) {
+async function routeInner(req, res) {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const context = createRequestContext(req, { trustProxy: TRUST_PROXY });
     res.setHeader('x-request-id', context.requestId);
@@ -2961,6 +2962,29 @@ async function route(req, res) {
         }));
         return json(res, 500, { ok: false, error: 'internal-error', requestId: context.requestId });
     }
+}
+/**
+ * Serialize state-changing HTTP handlers with organism ticks and other Runtime
+ * owners. The request body is bounded by MAX_BODY_BYTES and requestTimeout;
+ * known long external-I/O paths are explicitly excluded in HttpMutationPolicy.
+ */
+async function route(req, res) {
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (!runtimeReady || !shouldSerializeHttpMutation(req.method, url.pathname)) {
+        return routeInner(req, res);
+    }
+
+    // Reject unauthenticated writes before they can occupy the organism queue.
+    const auth = authorizeApiRequest(HOST, url.pathname, req.headers.authorization, undefined, {
+        remoteAddress: req.socket?.remoteAddress,
+        forwardedFor: req.headers['x-forwarded-for'],
+        forwarded: req.headers.forwarded,
+    });
+    if (!auth.allowed) {
+        return routeInner(req, res);
+    }
+
+    return runtime.runSerializedMutation(() => routeInner(req, res));
 }
 const server = http.createServer((req, res) => void route(req, res));
 server.requestTimeout = REQUEST_TIMEOUT_MS;
