@@ -201,7 +201,7 @@ function charTrigrams(token:string):Set<string>{
  const cached=characterGramCache.get(key);if(cached)return cached;
  const chars=[...key];const grams=new Set<string>();
  if(chars.length>=3){const padded=['^',...chars,'$'];for(let i=0;i+2<padded.length;i++)grams.add(padded.slice(i,i+3).join(''));}
- // Shared n-gram cache is deliberately small: the 1600-item memory cap can
+ // Shared n-gram cache is deliberately small: even the 10k canonical profile can
  // still produce a large vocabulary on long technical notes or source code.
  if(characterGramCache.size>=4096){const oldest=characterGramCache.keys().next().value as string|undefined;if(oldest)characterGramCache.delete(oldest);}
  characterGramCache.set(key,grams);return grams;
@@ -1128,7 +1128,7 @@ export class MemoryOS2{
        if(!current||!eligible(current)||memoContentHash(current.content)!==requested.contentHash)continue;
        this.semanticEmbeddingIndex.set(current.id,{contentHash:requested.contentHash,providerId:provider.providerId,vector,lastUsedAt:now});newlyIndexed++;
      }
-     // Keep one compact index for the canonical memory's maximum 1600 rows.
+     // Keep the derived vector index compact independently of the canonical memory capacity.
      while(this.semanticEmbeddingIndex.size>Math.min(this.maxItems,MEMORY_OS2_EMBEDDING_CACHE_CAP)){
        let oldestId:string|undefined,oldestAt=Number.POSITIVE_INFINITY;
        for(const [id,row] of this.semanticEmbeddingIndex)if(row.lastUsedAt<oldestAt){oldestAt=row.lastUsedAt;oldestId=id;}
@@ -2477,7 +2477,7 @@ export class MemoryOS2{
      this.documentFrequency.set(token,previousDf+1);
      let ids=this.tokenIndex.get(token);
      if(!ids){ids=new Set<string>();this.tokenIndex.set(token,ids);}
-     // The corpus itself is capped at 1600 memories; retain complete postings so
+     // The canonical corpus may use the explicit 10k profile; retain complete postings so
      // a token cannot silently hide newer/high-value rows after an arbitrary 96-ID prefix.
      if(!ids.has(item.id))ids.add(item.id);
      if(previousDf===0)for(const gram of charTrigrams(token)){let posting=this.characterGramIndex.get(gram);if(!posting){posting=new Set<string>();this.characterGramIndex.set(gram,posting);}posting.add(token);}
@@ -2613,6 +2613,7 @@ export class MemoryOS2{
  }
 
  size(){return this.state.items.length;}
+ capacityLimit(){return this.maxItems;}
  snapshotItem(id:string):MemoryItem2|null {
   const item=this.itemIndex.get(String(id));
   return item?structuredClone(item):null;

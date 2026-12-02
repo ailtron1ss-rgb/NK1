@@ -551,7 +551,7 @@ export class MemoryFabric {
     // Bounded workload estimate: corpus scan fraction, index-backfill batch fraction,
     // or provider latency relative to timeout, whichever best reflects this attempt.
     const semanticCost01=Math.max(
-      outcome.result.semantic.corpusItems/1600,
+      outcome.result.semantic.corpusItems/this.memoryOS.capacityLimit(),
       outcome.result.semantic.newlyIndexed/12,
       outcome.result.semantic.lastLatencyMs/Math.max(1,providerTimeout),
     );
