@@ -73,6 +73,7 @@ export * from './brain_fusion/FullCognitiveOrganismLoop.ts';
 export * from './brain_fusion/CognitiveRuntimeBridge.ts';
 export * from './brain_fusion/BrainRuntimeBridge.ts';
 export * from './brain_fusion/MobileCognitiveResourceGuard.ts';
+export * from './brain/index.ts';
 export * from './cognition/BoundedRecurrentStateSubstrate.ts';
 export * from './memory/MemoryBudgetCausalHarness.ts';
 
