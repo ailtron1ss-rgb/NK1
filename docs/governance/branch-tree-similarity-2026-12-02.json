@@ -1,0 +1,235 @@
+{
+  "schema": "nk1-branch-tree-similarity-audit-v1",
+  "snapshot_date": "2026-12-02",
+  "repository": "ailtron1ss-rgb/NK1",
+  "scope": {
+    "total_branch_refs": 1217,
+    "lexical_version_marker_refs": 299,
+    "normalized_name_families": 242,
+    "multi_ref_families": 38,
+    "candidate_refs_in_multi_ref_families": 95,
+    "tree_inspected_families": 6,
+    "tree_inspected_refs": 24,
+    "pairwise_comparisons": 37
+  },
+  "method": {
+    "tree_endpoint": "GET /git/trees/{commit_sha}?recursive=1",
+    "path_metric": "Jaccard intersection/union over blob relative paths",
+    "content_metric": "equal blob SHA count divided by shared relative paths",
+    "size_metric": "per-path blob byte sizes",
+    "no_deletion": true
+  },
+  "aggregate": {
+    "path_jaccard_min": 0.9981,
+    "path_jaccard_max": 1,
+    "mean_rounded_path_jaccard": 0.99953,
+    "exact_blob_match_min": 0.9968,
+    "exact_blob_match_max": 0.9998,
+    "mean_rounded_exact_blob_match": 0.99913
+  },
+  "families": [
+    {
+      "family": "work/nk1-ed25519-approval-encoding-closure-2026-10-26",
+      "refs": [
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "r5"
+      ],
+      "files": [
+        9693,
+        9693,
+        9693,
+        9693,
+        9694
+      ],
+      "path_jaccard": [
+        0.9997,
+        1
+      ],
+      "exact_blob_match": [
+        0.9989,
+        0.9996
+      ],
+      "changed_paths_vs_anchor": [
+        5,
+        10
+      ],
+      "quality_observation": "r3 SkillRevisionGate has stricter malformed-row, option-boundary, replay-receipt, and cross-family validation than r4; retain stronger gate/tests while reviewing r5 workflow/docs."
+    },
+    {
+      "family": "work/nk1-browser-affect-coherence-2026-11-01",
+      "refs": [
+        "current",
+        "final",
+        "rebased2",
+        "rebased"
+      ],
+      "files": [
+        9888,
+        9902,
+        9907,
+        9890
+      ],
+      "path_jaccard": [
+        0.9981,
+        0.9998
+      ],
+      "exact_blob_match": [
+        0.9993,
+        0.9997
+      ],
+      "changed_paths_vs_anchor": [
+        9,
+        26
+      ],
+      "unique_additions": [
+        "Inspect AI evidence evaluator/exporter/tests/docs",
+        "LongMemEval memory adapter/benchmark/tests/workflow in rebased2"
+      ]
+    },
+    {
+      "family": "work/nk1-strict-ed25519-approval-encoding-20261026",
+      "refs": [
+        "r2",
+        "r3",
+        "r4",
+        "r5"
+      ],
+      "files": [
+        9671,
+        9671,
+        9673,
+        9673
+      ],
+      "path_jaccard": [
+        0.9998,
+        1
+      ],
+      "exact_blob_match": [
+        0.9989,
+        0.9998
+      ],
+      "changed_paths_vs_anchor": [
+        2,
+        13
+      ],
+      "unique_additions": [
+        "tools/supervised-service-specs.mjs",
+        "tools/supervised-service-specs.test.mjs"
+      ]
+    },
+    {
+      "family": "work/nk1-unified-substrate-runtime-integration-2026-10-26",
+      "refs": [
+        "r1",
+        "r2",
+        "r3",
+        "r4"
+      ],
+      "files": [
+        9695,
+        9695,
+        9697,
+        9710
+      ],
+      "path_jaccard": [
+        0.9982,
+        0.9998
+      ],
+      "exact_blob_match": [
+        0.9968,
+        0.9993
+      ],
+      "changed_paths_vs_anchor": [
+        41,
+        48
+      ],
+      "quality_observation": "Changed runtime/learning promotion files, workflows, tests and WORKPASS docs require source-level selective integration."
+    },
+    {
+      "family": "work/nk1-vrm-normalized-motor-2026-11-01",
+      "refs": [
+        "final",
+        "rebased2",
+        "rebased",
+        "source-sync"
+      ],
+      "files": [
+        9918,
+        9920,
+        9918,
+        9920
+      ],
+      "directories": 882,
+      "path_jaccard": [
+        0.9998,
+        1
+      ],
+      "exact_blob_match": [
+        0.9993,
+        0.9996
+      ],
+      "changed_paths_vs_anchor": [
+        4,
+        9
+      ],
+      "unique_additions": [
+        "app/src/components/avatar/embodimentUiBridge.ts",
+        "app/scripts/embodiment-ui-bridge.test.mjs"
+      ],
+      "quality_observation": "Bridge projects semantic body state, declares renderer capabilities, and plans bounded monotonic handoffs; tests cover projection, clamping, capability honesty and crossfade."
+    },
+    {
+      "family": "aspect/affect-restore-integrity-20261103",
+      "refs": [
+        "v2",
+        "v3",
+        "rebased"
+      ],
+      "files": [
+        9960,
+        9963,
+        9970
+      ],
+      "directories": 883,
+      "path_jaccard": [
+        0.999,
+        0.9997
+      ],
+      "exact_blob_match": [
+        0.9988,
+        0.9993
+      ],
+      "changed_paths_vs_anchor": [
+        11,
+        14
+      ],
+      "unique_additions": [
+        "InteroceptivePrecisionAllocator",
+        "B306 outcome-attribution workflow/tests",
+        "cross-lingual memory bridge tests"
+      ],
+      "quality_observation": "rebased also changes MemoryOS2.ts, OrganismCore.ts and interoceptive components."
+    }
+  ],
+  "decision": {
+    "exact_duplicate_head_sha_groups": 1,
+    "near_duplicate_groups_confirmed": 6,
+    "branches_confirmed_in_those_groups": 24,
+    "branches_eligible_for_deletion_now": 0,
+    "target_active_branches_estimate": {
+      "min": 15,
+      "max": 30
+    },
+    "target_is_not_deletion_authorization": true
+  },
+  "limitations": [
+    "95 lexical candidates are not all content-verified.",
+    "32 multi-ref families remain uninspected at tree level.",
+    "Unrelated branch names may hide semantic overlap.",
+    "No test suite was executed against these remote branch snapshots in this audit.",
+    "Open/closed PR and commit ancestry review is still required before retirement."
+  ]
+}
