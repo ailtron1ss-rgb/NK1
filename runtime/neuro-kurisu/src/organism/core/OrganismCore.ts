@@ -7506,9 +7506,11 @@ export class OrganismCore {
             mode: p64Frame.mode,
         })));
         const experienceBeforeTick = this.memorySubsystem.experienceContinuum.summary();
+        const canonicalMemoryCapacity = this.memorySubsystem.memoryOS.capacityDiagnostics().hardCap;
         const p75Plan = this.memorySubsystem.p75MemoryContinuumOS.plan({
             tick: state.tick,
-            pressure01: clamp((memorySizeNow / 1600) * .5 + n.cognitiveLoad * .25 + p66Homeostasis.pressure01 * .25),
+            maxCanonicalItems: canonicalMemoryCapacity,
+            pressure01: clamp((memorySizeNow / canonicalMemoryCapacity) * .5 + n.cognitiveLoad * .25 + p66Homeostasis.pressure01 * .25),
             recentEpisodes: this.persisted.traces.length,
             semanticNodes: this.persisted.facets.memory.semanticGraph.nodes.length,
             activeGoals: this.persisted.goals.filter(g => g.status === 'active').length,
@@ -8944,7 +8946,7 @@ export class OrganismCore {
                 storageCost01: clamp(memItem.content.length / 1800),
                 estimatedBytes: Math.max(128, new TextEncoder().encode(JSON.stringify({ content: memItem.content, context: memItem.context, tags: memItem.tags, links: { s: memItem.semanticLinks, c: memItem.causalLinks, t: memItem.temporalLinks }, confidence: memItem.confidence })).byteLength),
                 memoryBytesUsed: Math.max(0, Number(this.memorySubsystem.memoryOS.residencyDiagnostics().estimatedBytes ?? 0)),
-                memoryByteBudget: Math.max(262144, Math.min(1048576, Math.floor((p75Plan.canonicalBudget || 768) * 720))),
+                memoryByteBudget: this.memorySubsystem.memoryOS.budgetDiagnostics().byteBudget,
                 provenanceConfidence01: memoryConfidence,
                 pressure01: p66Homeostasis.pressure01,
             });
@@ -9022,7 +9024,11 @@ export class OrganismCore {
                 ...(this.organismSystems.memory.memoryWritePolicy.getMode() === 'off' ? {} : {
                     valueAdjustment: (row: { id: string }) => this.organismSystems.memory.memoryWritePolicy.evictionWeight01(row.id),
                 }),
-                maxItems: p66Homeostasis.pressure01 > .92 ? Math.min(720, p75Plan.canonicalBudget) : p66Homeostasis.pressure01 > .78 ? Math.min(960, p75Plan.canonicalBudget) : p75Plan.canonicalBudget,
+                maxItems: p66Homeostasis.pressure01 > .92
+                    ? Math.min(canonicalMemoryCapacity > 1600 ? Math.round(canonicalMemoryCapacity * .72) : 720, p75Plan.canonicalBudget)
+                    : p66Homeostasis.pressure01 > .78
+                        ? Math.min(canonicalMemoryCapacity > 1600 ? Math.round(canonicalMemoryCapacity * .84) : 960, p75Plan.canonicalBudget)
+                        : p75Plan.canonicalBudget,
                 ...(state.tick % 32 === 0 || p66Homeostasis.pressure01 > .82 ? {
                     hotBudget: p75Plan.hotBudget, warmBudget: p75Plan.warmBudget, coldBudget: p75Plan.coldBudget, identityTension01: p75Plan.retrievalFocus === 'identity-critical' ? .78 : experienceBeforeTick.identityGravity.tension01,
                 } : {}),
