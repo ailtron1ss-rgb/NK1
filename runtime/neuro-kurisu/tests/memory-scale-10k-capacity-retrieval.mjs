@@ -5,7 +5,7 @@ import { P75MemoryContinuumOS } from '../src/organism/developmental/P75MemoryCon
 
 const CAPACITY = 10_000;
 const BYTE_BUDGET = 32 * 1024 * 1024;
-const now = 2_000_000_000_000;
+const now = Date.now();
 
 const previousMax = process.env.NK_MEMORY_MAX_ITEMS;
 const previousBytes = process.env.NK_MEMORY_BYTE_BUDGET_BYTES;
