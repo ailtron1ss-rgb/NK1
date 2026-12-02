@@ -56,7 +56,7 @@ assert.deepEqual(runtimeProbe.runtimeCheckpointDiagnostics(), {
   reason: 'envelope-shape-invalid',
 });
 
-coreProbe.persisted = { system: { runtimeCheckpointEnvelope: createRuntimeCheckpointEnvelope(input) } };
+coreProbe.persisted = { state: { tick: 17 }, system: { runtimeCheckpointEnvelope: createRuntimeCheckpointEnvelope(input) } };
 const validDiagnostics = runtimeProbe.runtimeCheckpointDiagnostics();
 assert.equal(validDiagnostics.restoreStatus, 'validated');
 assert.equal(validDiagnostics.generation, 1);
