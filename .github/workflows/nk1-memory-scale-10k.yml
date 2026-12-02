@@ -1,0 +1,47 @@
+name: NK1 canonical memory 10k scale contract
+
+on:
+  pull_request:
+    branches: [workpass70-source]
+    paths:
+      - "runtime/neuro-kurisu/src/organism/developmental/MemoryOS2.ts"
+      - "runtime/neuro-kurisu/src/organism/developmental/P75MemoryContinuumOS.ts"
+      - "runtime/neuro-kurisu/src/organism/developmental/MemoryResidencyGovernor.ts"
+      - "runtime/neuro-kurisu/src/organism/memory/MemoryFabric.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/tests/memory-scale-10k-capacity-retrieval.mjs"
+      - ".github/workflows/nk1-memory-scale-10k.yml"
+  push:
+    branches: [memory/scale-10k-retrieval-20261202]
+    paths:
+      - "runtime/neuro-kurisu/src/organism/developmental/MemoryOS2.ts"
+      - "runtime/neuro-kurisu/src/organism/developmental/P75MemoryContinuumOS.ts"
+      - "runtime/neuro-kurisu/src/organism/developmental/MemoryResidencyGovernor.ts"
+      - "runtime/neuro-kurisu/src/organism/memory/MemoryFabric.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/tests/memory-scale-10k-capacity-retrieval.mjs"
+      - ".github/workflows/nk1-memory-scale-10k.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nk1-memory-scale-10k-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memory-scale-10k:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: runtime/neuro-kurisu/package-lock.json
+      - name: Install locked runtime dependencies
+        run: npm ci --prefix runtime/neuro-kurisu --ignore-scripts --no-audit --no-fund
+      - name: Run 10k canonical memory contract
+        working-directory: runtime/neuro-kurisu
+        run: node --experimental-strip-types tests/memory-scale-10k-capacity-retrieval.mjs
