@@ -44,12 +44,12 @@ const input = {
 };
 
 const coreProbe = Object.create(OrganismCore.prototype);
-coreProbe.persisted = { system: {} };
+coreProbe.persisted = { state: { tick: 17 }, system: {} };
 const runtimeProbe = Object.create(OrganismRuntime.prototype);
 runtimeProbe.core = coreProbe;
 assert.equal(runtimeProbe.runtimeCheckpointDiagnostics().restoreStatus, 'legacy-no-envelope');
 
-coreProbe.persisted = { system: { runtimeCheckpointEnvelope: null } };
+coreProbe.persisted = { state: { tick: 17 }, system: { runtimeCheckpointEnvelope: null } };
 assert.deepEqual(runtimeProbe.runtimeCheckpointDiagnostics(), {
   restoreStatus: 'invalid',
   generation: null,
