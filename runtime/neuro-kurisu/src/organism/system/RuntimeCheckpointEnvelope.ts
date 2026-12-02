@@ -6,7 +6,8 @@ import type { CognitiveSpineScheduleState } from './CognitiveSpineScheduler.ts';
 import type { RiskAwareRecoveryControllerState } from '../cognition/RiskAwareRecoveryController.ts';
 import type { PersistedWorld } from '../world/WorldEnvironment.ts';
 
-export const RUNTIME_CHECKPOINT_OWNERS = ['world','openLoop','cognitiveSpine','riskAwareRecovery','cognitiveHealth'] as const;
+const LEGACY_RUNTIME_CHECKPOINT_OWNERS = ['world','openLoop','cognitiveSpine','riskAwareRecovery','cognitiveHealth'] as const;
+export const RUNTIME_CHECKPOINT_OWNERS = [...LEGACY_RUNTIME_CHECKPOINT_OWNERS,'proceduralSkills','synapticMatrix','retryBackoff'] as const;
 export type RuntimeCheckpointOwnerName = typeof RUNTIME_CHECKPOINT_OWNERS[number];
 
 export interface RuntimeCheckpointOwnerSnapshots {
@@ -15,6 +16,9 @@ export interface RuntimeCheckpointOwnerSnapshots {
   cognitiveSpine: CognitiveSpineScheduleState;
   riskAwareRecovery: RiskAwareRecoveryControllerState;
   cognitiveHealth: unknown | null;
+  proceduralSkills?: unknown;
+  synapticMatrix?: unknown;
+  retryBackoff?: unknown;
   journalOffset: OperationalJournalCursor;
 }
 export interface EncodedRuntimeCheckpointOwner {
@@ -22,14 +26,17 @@ export interface EncodedRuntimeCheckpointOwner {
 }
 interface RuntimeCheckpointEnvelopeBase {
   generation:number; checkpointId:string; coreTick:number; worldTick:number; createdAt:number;
-  owners:Record<RuntimeCheckpointOwnerName,EncodedRuntimeCheckpointOwner>;
-  ownerHashes:Record<RuntimeCheckpointOwnerName,string>; payloadBytes:number; compressedBytes:number;
+  owners:Record<string,EncodedRuntimeCheckpointOwner>;
+  ownerHashes:Record<string,string>; payloadBytes:number; compressedBytes:number;
 }
 export interface LegacyRuntimeCheckpointEnvelope extends RuntimeCheckpointEnvelopeBase { version:1; }
-export interface RuntimeCheckpointEnvelope extends RuntimeCheckpointEnvelopeBase {
+export interface Version2RuntimeCheckpointEnvelope extends RuntimeCheckpointEnvelopeBase {
   version:2; journalOffset:OperationalJournalCursor; manifestHash:string;
 }
-export type AnyRuntimeCheckpointEnvelope = LegacyRuntimeCheckpointEnvelope | RuntimeCheckpointEnvelope;
+export interface RuntimeCheckpointEnvelope extends RuntimeCheckpointEnvelopeBase {
+  version:3; journalOffset:OperationalJournalCursor; manifestHash:string;
+}
+export type AnyRuntimeCheckpointEnvelope = LegacyRuntimeCheckpointEnvelope | Version2RuntimeCheckpointEnvelope | RuntimeCheckpointEnvelope;
 export interface RuntimeCheckpointEnvelopeInput {
   generation:number; checkpointId:string; coreTick:number; createdAt:number;
   snapshots:RuntimeCheckpointOwnerSnapshots;
@@ -95,30 +102,23 @@ function validJournalOffset(value:unknown):value is OperationalJournalCursor {
   return activeSegmentRecords>=1&&validHash(activeSegmentId)&&validHash(activeSegmentTailSha256);
 }
 function checkpointManifestDigest(input:{
+  version:2|3;ownerNames:readonly string[];
   generation:number;checkpointId:string;coreTick:number;worldTick:number;createdAt:number;
   journalOffset:OperationalJournalCursor;
-  owners:Record<RuntimeCheckpointOwnerName,{encoding:unknown;rawBytes:unknown;compressedBytes:unknown}>;
-  ownerHashes:Record<RuntimeCheckpointOwnerName,unknown>;
+  owners:Record<string,{encoding:unknown;rawBytes:unknown;compressedBytes:unknown}>;
+  ownerHashes:Record<string,unknown>;
   payloadBytes:number;compressedBytes:number;
 }):string {
   const material={
-    schema:'nk1-runtime-checkpoint-manifest-v2',
-    version:2,
-    generation:input.generation,
-    checkpointId:input.checkpointId,
-    coreTick:input.coreTick,
-    worldTick:input.worldTick,
-    createdAt:input.createdAt,
+    schema:`nk1-runtime-checkpoint-manifest-v${input.version}`,
+    version:input.version,generation:input.generation,checkpointId:input.checkpointId,
+    coreTick:input.coreTick,worldTick:input.worldTick,createdAt:input.createdAt,
     journalOffset:input.journalOffset,
-    owners:RUNTIME_CHECKPOINT_OWNERS.map(name=>({
-      name,
-      encoding:input.owners[name].encoding,
-      rawBytes:input.owners[name].rawBytes,
-      compressedBytes:input.owners[name].compressedBytes,
-      sha256:input.ownerHashes[name],
+    owners:input.ownerNames.map(name=>({
+      name,encoding:input.owners[name].encoding,rawBytes:input.owners[name].rawBytes,
+      compressedBytes:input.owners[name].compressedBytes,sha256:input.ownerHashes[name],
     })),
-    payloadBytes:input.payloadBytes,
-    compressedBytes:input.compressedBytes,
+    payloadBytes:input.payloadBytes,compressedBytes:input.compressedBytes,
   };
   return sha256(Buffer.from(JSON.stringify(material),'utf8'));
 }
@@ -146,8 +146,27 @@ function decodeOwner(value:unknown,expectedHash:unknown):
     return {ok:true,snapshot:JSON.parse(raw.toString('utf8')),rawBytes:raw.byteLength,compressedBytes:compressed.byteLength};
   }catch{return {ok:false,reason:'owner-payload-decode-failed'};}
 }
+function validRetryBackoffSnapshot(value:unknown):boolean {
+  if(value===null)return true;
+  if(!isPlainRecord(value)||!hasExactKeys(value,['schemaVersion','entries']))return false;
+  const entries=ownData(value,'entries');
+  if(ownData(value,'schemaVersion')!==1||!Array.isArray(entries)||entries.length>128)return false;
+  const seen=new Set<string>();
+  for(const raw of entries){
+    if(!isPlainRecord(raw)||!hasExactKeys(raw,['skillId','evidenceDigest','attempts','retryAfter','category']))return false;
+    const skillId=ownData(raw,'skillId'),digest=ownData(raw,'evidenceDigest');
+    const attempts=ownData(raw,'attempts'),retryAfter=ownData(raw,'retryAfter');
+    if(typeof skillId!=='string'||skillId.length<1||skillId.length>180||seen.has(skillId)||
+       typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest)||
+       !safeCounter(attempts)||attempts<1||attempts>12||!safeCounter(retryAfter)||
+       ownData(raw,'category')!=='revision-generation-or-evaluation-failed')return false;
+    seen.add(skillId);
+  }
+  return true;
+}
 function validOwnerSnapshot(name:RuntimeCheckpointOwnerName,value:unknown,worldTick:number):boolean {
   if(name==='cognitiveHealth')return value===null||isPlainRecord(value);
+  if(name==='retryBackoff')return validRetryBackoffSnapshot(value);
   if(!isPlainRecord(value))return false;
   if(name==='world'){
     const snapshot=ownData(value,'snapshot'),transitions=ownData(value,'transitions');
@@ -162,7 +181,29 @@ function validOwnerSnapshot(name:RuntimeCheckpointOwnerName,value:unknown,worldT
     return ownData(value,'version')===1&&(mode==='reflex'||mode==='balanced'||mode==='deep'||mode==='protect');
   }
   if(name==='riskAwareRecovery')return ownData(value,'version')===1&&safeCounter(ownData(value,'tick'))&&safeCounter(ownData(value,'decisions'));
+  if(name==='proceduralSkills'){
+    const skills=ownData(value,'skills'),compound=ownData(value,'compoundSkills');
+    return ownData(value,'version')===8&&Array.isArray(skills)&&skills.length<=256&&
+      Array.isArray(compound)&&compound.length<=64&&safeCounter(ownData(value,'promotions'))&&
+      safeCounter(ownData(value,'demotions'))&&safeCounter(ownData(value,'compoundPromotions'));
+  }
+  if(name==='synapticMatrix'){
+    const adapters=ownData(value,'adapters'),decisions=ownData(value,'decisions'),metrics=ownData(value,'metrics');
+    return ownData(value,'version')===1&&Array.isArray(adapters)&&adapters.length<=64&&
+      Array.isArray(decisions)&&decisions.length<=512&&isPlainRecord(metrics)&&
+      ['routeDecisions','adapterSelections','baseFallbacks','canonicalRegistryFallbacks','adapterFailures']
+        .every(key=>safeCounter(ownData(metrics,key)));
+  }
   return false;
+}
+function ownerTickAheadOfCore(name:RuntimeCheckpointOwnerName,value:unknown,coreTick:number):boolean {
+  if(!isPlainRecord(value))return false;
+  let tick:unknown;
+  if(name==='world'){const snap=ownData(value,'snapshot');tick=isPlainRecord(snap)?ownData(snap,'tick'):undefined;}
+  else if(name==='riskAwareRecovery')tick=ownData(value,'tick');
+  else if(name==='cognitiveSpine')tick=ownData(value,'lastTick');
+  else if(name==='cognitiveHealth')tick=ownData(value,'tick');
+  return safeCounter(tick)&&tick>coreTick;
 }
 export function createRuntimeCheckpointEnvelope(input:RuntimeCheckpointEnvelopeInput):RuntimeCheckpointEnvelope {
   if(!safeCounter(input.generation)||input.generation<1||typeof input.checkpointId!=='string'||input.checkpointId.trim().length<16||
@@ -170,20 +211,24 @@ export function createRuntimeCheckpointEnvelope(input:RuntimeCheckpointEnvelopeI
     throw new Error('runtime-checkpoint-envelope-input-invalid');
   const worldTick=input.snapshots?.world?.snapshot?.tick;
   if(!safeCounter(worldTick))throw new Error('runtime-checkpoint-world-tick-invalid');
-  const owners={} as Record<RuntimeCheckpointOwnerName,EncodedRuntimeCheckpointOwner>;
-  const ownerHashes={} as Record<RuntimeCheckpointOwnerName,string>;
+  const owners={} as Record<string,EncodedRuntimeCheckpointOwner>;
+  const ownerHashes={} as Record<string,string>;
   let payloadBytes=0,compressedBytes=0;
-  for(const name of RUNTIME_CHECKPOINT_OWNERS){const result=encodeOwner(input.snapshots[name]);owners[name]=result.encoded;ownerHashes[name]=result.hash;payloadBytes+=result.rawBytes;compressedBytes+=result.encoded.compressedBytes;}
+  for(const name of RUNTIME_CHECKPOINT_OWNERS){
+    const snapshot=input.snapshots[name];
+    if(snapshot===undefined||!validOwnerSnapshot(name,snapshot,worldTick))throw new Error('runtime-checkpoint-owner-snapshot-invalid:'+name);
+    if(ownerTickAheadOfCore(name,snapshot,input.coreTick))throw new Error('runtime-checkpoint-owner-tick-ahead-of-core:'+name);
+    const result=encodeOwner(snapshot);owners[name]=result.encoded;ownerHashes[name]=result.hash;payloadBytes+=result.rawBytes;compressedBytes+=result.encoded.compressedBytes;
+  }
   if(payloadBytes>MAX_TOTAL_RAW_BYTES||compressedBytes>MAX_TOTAL_COMPRESSED_BYTES)throw new Error('runtime-checkpoint-envelope-size-limit-exceeded');
   const base={
-    version:2 as const,generation:input.generation,checkpointId:input.checkpointId,coreTick:input.coreTick,
+    version:3 as const,generation:input.generation,checkpointId:input.checkpointId,coreTick:input.coreTick,
     worldTick,createdAt:input.createdAt,journalOffset:input.snapshots.journalOffset,owners,ownerHashes,payloadBytes,compressedBytes,
   };
   const envelope:RuntimeCheckpointEnvelope={...base,manifestHash:checkpointManifestDigest({
+    version:3,ownerNames:RUNTIME_CHECKPOINT_OWNERS,
     generation:base.generation,checkpointId:base.checkpointId,coreTick:base.coreTick,worldTick:base.worldTick,
-    createdAt:base.createdAt,journalOffset:base.journalOffset,
-    owners:owners as Record<RuntimeCheckpointOwnerName,{encoding:unknown;rawBytes:unknown;compressedBytes:unknown}>,
-    ownerHashes,payloadBytes,compressedBytes,
+    createdAt:base.createdAt,journalOffset:base.journalOffset,owners,ownerHashes,payloadBytes,compressedBytes,
   })};
   const verified=validateRuntimeCheckpointEnvelope(envelope);if(!verified.ok)throw new Error('runtime-checkpoint-envelope-build-invalid:'+verified.reason);
   return envelope;
@@ -193,25 +238,27 @@ export function validateRuntimeCheckpointEnvelope(value:unknown):RuntimeCheckpoi
   const version=ownData(value,'version');
   const legacyV1=version===1&&hasExactKeys(value,['version','generation','checkpointId','coreTick','worldTick','createdAt','owners','ownerHashes','payloadBytes','compressedBytes']);
   const currentV2=version===2&&hasExactKeys(value,['version','generation','checkpointId','coreTick','worldTick','createdAt','journalOffset','owners','ownerHashes','payloadBytes','compressedBytes','manifestHash']);
-  if(!legacyV1&&!currentV2)return {ok:false,reason:'envelope-keys-invalid'};
+  const currentV3=version===3&&hasExactKeys(value,['version','generation','checkpointId','coreTick','worldTick','createdAt','journalOffset','owners','ownerHashes','payloadBytes','compressedBytes','manifestHash']);
+  if(!legacyV1&&!currentV2&&!currentV3)return {ok:false,reason:'envelope-keys-invalid'};
+  const ownerNames:readonly string[]=currentV3?RUNTIME_CHECKPOINT_OWNERS:LEGACY_RUNTIME_CHECKPOINT_OWNERS;
   const generation=ownData(value,'generation'),checkpointId=ownData(value,'checkpointId'),coreTick=ownData(value,'coreTick'),
     worldTick=ownData(value,'worldTick'),createdAt=ownData(value,'createdAt'),ownerValues=ownData(value,'owners'),ownerHashValues=ownData(value,'ownerHashes'),
     declaredPayloadBytes=ownData(value,'payloadBytes'),declaredCompressedBytes=ownData(value,'compressedBytes');
-  const journalOffset=currentV2?ownData(value,'journalOffset'):undefined;
-  const manifestHash=currentV2?ownData(value,'manifestHash'):undefined;
+  const journalOffset=(currentV2||currentV3)?ownData(value,'journalOffset'):undefined;
+  const manifestHash=(currentV2||currentV3)?ownData(value,'manifestHash'):undefined;
   if(!safeCounter(generation)||generation<1||typeof checkpointId!=='string'||checkpointId.trim().length<16||checkpointId.length>180||
      !safeCounter(coreTick)||!safeCounter(worldTick)||!safeCounter(createdAt)||!safeCounter(declaredPayloadBytes)||!safeCounter(declaredCompressedBytes)||
      !isPlainRecord(ownerValues)||!isPlainRecord(ownerHashValues)||
-     !hasExactKeys(ownerValues,RUNTIME_CHECKPOINT_OWNERS)||!hasExactKeys(ownerHashValues,RUNTIME_CHECKPOINT_OWNERS))
+     !hasExactKeys(ownerValues,ownerNames)||!hasExactKeys(ownerHashValues,ownerNames))
     return {ok:false,reason:'envelope-metadata-invalid'};
-  if(currentV2&&(!validJournalOffset(journalOffset)||typeof manifestHash!=='string'||!/^[a-f0-9]{64}$/.test(manifestHash)))
+  if((currentV2||currentV3)&&(!validJournalOffset(journalOffset)||typeof manifestHash!=='string'||!/^[a-f0-9]{64}$/.test(manifestHash)))
     return {ok:false,reason:'envelope-journal-offset-invalid'};
   if(declaredPayloadBytes>MAX_TOTAL_RAW_BYTES||declaredCompressedBytes>MAX_TOTAL_COMPRESSED_BYTES)
     return {ok:false,reason:'envelope-size-limit-exceeded'};
   let preflightRawBytes=0,preflightCompressedBytes=0;
-  const manifestOwners={} as Record<RuntimeCheckpointOwnerName,{encoding:unknown;rawBytes:unknown;compressedBytes:unknown}>;
-  const manifestOwnerHashes={} as Record<RuntimeCheckpointOwnerName,unknown>;
-  for(const name of RUNTIME_CHECKPOINT_OWNERS){
+  const manifestOwners={} as Record<string,{encoding:unknown;rawBytes:unknown;compressedBytes:unknown}>;
+  const manifestOwnerHashes={} as Record<string,unknown>;
+  for(const name of ownerNames as readonly RuntimeCheckpointOwnerName[]){
     const owner=ownData(ownerValues,name);
     if(!isPlainRecord(owner)||!hasExactKeys(owner,['encoding','rawBytes','compressedBytes','payloadBase64']))
       return {ok:false,reason:name+':owner-payload-shape-invalid'};
@@ -231,25 +278,27 @@ export function validateRuntimeCheckpointEnvelope(value:unknown):RuntimeCheckpoi
   }
   if(preflightRawBytes!==declaredPayloadBytes||preflightCompressedBytes!==declaredCompressedBytes)
     return {ok:false,reason:'envelope-size-accounting-invalid'};
-  if(currentV2){
+  if(currentV2||currentV3){
     try {
       const expectedManifestHash=checkpointManifestDigest({
-        generation,checkpointId,coreTick,worldTick,createdAt,journalOffset:journalOffset as OperationalJournalCursor,
+        version:currentV3?3:2,ownerNames,generation,checkpointId,coreTick,worldTick,createdAt,
+        journalOffset:journalOffset as OperationalJournalCursor,
         owners:manifestOwners,ownerHashes:manifestOwnerHashes,payloadBytes:declaredPayloadBytes,compressedBytes:declaredCompressedBytes,
       });
       if(expectedManifestHash!==manifestHash)return {ok:false,reason:'envelope-manifest-hash-mismatch'};
     } catch { return {ok:false,reason:'envelope-manifest-invalid'}; }
   }
   const snapshots={} as RuntimeCheckpointOwnerSnapshots;let payloadBytes=0,compressedBytes=0;
-  for(const name of RUNTIME_CHECKPOINT_OWNERS){
+  for(const name of ownerNames as readonly RuntimeCheckpointOwnerName[]){
     const decoded=decodeOwner(ownData(ownerValues,name),ownData(ownerHashValues,name));
     if(!decoded.ok)return {ok:false,reason:name+':'+decoded.reason};
     if(!validOwnerSnapshot(name,decoded.snapshot,worldTick))return {ok:false,reason:name+':owner-snapshot-invalid'};
-    (snapshots as any)[name]=decoded.snapshot;payloadBytes+=decoded.rawBytes;compressedBytes+=decoded.compressedBytes;
+    if(ownerTickAheadOfCore(name,decoded.snapshot,coreTick))return {ok:false,reason:name+':owner-tick-ahead-of-core'};
+    (snapshots as unknown as Record<string,unknown>)[name]=decoded.snapshot;payloadBytes+=decoded.rawBytes;compressedBytes+=decoded.compressedBytes;
   }
   if(payloadBytes!==declaredPayloadBytes||compressedBytes!==declaredCompressedBytes)
     return {ok:false,reason:'envelope-size-accounting-invalid'};
-  snapshots.journalOffset=currentV2?(journalOffset as OperationalJournalCursor):LEGACY_EMPTY_JOURNAL_OFFSET;
+  snapshots.journalOffset=(currentV2||currentV3)?(journalOffset as OperationalJournalCursor):LEGACY_EMPTY_JOURNAL_OFFSET;
   let acceptedEnvelope:AnyRuntimeCheckpointEnvelope;
   try {
     // Proxies and other exotic objects can pass descriptor/prototype checks but

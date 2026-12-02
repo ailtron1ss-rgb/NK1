@@ -291,6 +291,9 @@ interface RuntimeCheckpointOwnerSnapshots {
   cognitiveSpine:CognitiveSpineScheduleState;
   riskAwareRecovery:RiskAwareRecoveryControllerState;
   cognitiveHealth:unknown|null;
+  proceduralSkills:SkillLibraryState;
+  synapticMatrix:AdaptiveSynapticMatrixState;
+  retryBackoff:CompoundRepairRetryBackoffSnapshot|null;
   journalOffset:RuntimeCheckpointJournalCursor;
 }
 
@@ -633,6 +636,18 @@ export class OrganismRuntime {
   }
 
   private async runtimeCheckpointOwnerSnapshots(): Promise<RuntimeCheckpointOwnerSnapshots> {
+    // Capture every mutable owner before the journal barrier. The cursor is the
+    // transaction cut for the exact owner set embedded below.
+    const owners = {
+      world: this.environment.persisted(),
+      openLoop: this.openLoopRadar.snapshot(),
+      cognitiveSpine: this.cognitiveSpineScheduler.snapshot(),
+      riskAwareRecovery: this.unifiedCycle.riskAwareRecoverySnapshot(),
+      cognitiveHealth: this.cognitiveImmuneSystem?.snapshot() ?? null,
+      proceduralSkills: this.proceduralSkillLibrary.snapshot(),
+      synapticMatrix: this.synapticMatrix.snapshot(),
+      retryBackoff: this.compoundRepairRevisionCoordinator?.retryBackoffSnapshot() ?? null,
+    };
     let journalOffset: RuntimeCheckpointJournalCursor;
     if (typeof this.journal.cursor === 'function') {
       journalOffset = await this.journal.cursor();
@@ -640,68 +655,66 @@ export class OrganismRuntime {
       if (process.env.NODE_ENV === 'production') {
         throw new Error('runtime-checkpoint-durable-journal-cursor-required');
       }
-      // Explicitly non-durable test/development receipt; never confused with an fsync.
       journalOffset = {
         version: 1, retainedSegments: 0, retainedBytes: 0, activeSegmentId: null,
         activeSegmentBytes: 0, activeSegmentRecords: 0, activeSegmentTailSha256: null,
         fileSynced: false, directorySynced: false,
       };
     }
-    return {
-      world: this.environment.persisted(),
-      openLoop: this.openLoopRadar.snapshot(),
-      cognitiveSpine: this.cognitiveSpineScheduler.snapshot(),
-      riskAwareRecovery: this.unifiedCycle.riskAwareRecoverySnapshot(),
-      cognitiveHealth: this.cognitiveImmuneSystem?.snapshot() ?? null,
-      journalOffset,
-    };
+    return { ...owners, journalOffset };
   }
 
-  private async restoreRuntimeCheckpointEnvelope(): Promise<boolean> {
+  private async restoreRuntimeCheckpointEnvelope(): Promise<1|2|3|null> {
     const system = this.core.systemSnapshot() as unknown as Record<string, unknown>;
-    if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) return false;
+    if (!Object.prototype.hasOwnProperty.call(system, 'runtimeCheckpointEnvelope')) return null;
     const validation = this.core.validateRuntimeCheckpointEnvelope(system.runtimeCheckpointEnvelope);
-    if (!validation.ok) {
-      throw new Error(`runtime-checkpoint-envelope-restore-rejected:${validation.reason}`);
-    }
+    if (!validation.ok) throw new Error(`runtime-checkpoint-envelope-restore-rejected:${validation.reason}`);
     const snapshots = validation.snapshots;
-    if (!this.cognitiveImmuneSystem && snapshots.cognitiveHealth !== null) {
-      throw new Error('runtime-checkpoint-cognitive-health-owner-unavailable');
+    if (!this.cognitiveImmuneSystem && snapshots.cognitiveHealth !== null) throw new Error('runtime-checkpoint-cognitive-health-owner-unavailable');
+    const isV3 = validation.envelope.version === 3;
+    if (isV3 && (!snapshots.proceduralSkills || !snapshots.synapticMatrix || snapshots.retryBackoff === undefined)) {
+      throw new Error('runtime-checkpoint-v3-owner-set-incomplete');
+    }
+    if (isV3 && !this.compoundRepairRevisionCoordinator && snapshots.retryBackoff !== null) {
+      throw new Error('runtime-checkpoint-retry-backoff-owner-unavailable');
     }
     const previous = {
-      world: this.environment.persisted(),
-      openLoop: this.openLoopRadar.snapshot(),
-      cognitiveSpine: this.cognitiveSpineScheduler.snapshot(),
-      riskAwareRecovery: this.unifiedCycle.riskAwareRecoverySnapshot(),
-      cognitiveHealth: this.cognitiveImmuneSystem?.snapshot() ?? null,
+      world:this.environment.persisted(),openLoop:this.openLoopRadar.snapshot(),
+      cognitiveSpine:this.cognitiveSpineScheduler.snapshot(),riskAwareRecovery:this.unifiedCycle.riskAwareRecoverySnapshot(),
+      cognitiveHealth:this.cognitiveImmuneSystem?.snapshot()??null,
+      proceduralSkills:this.proceduralSkillLibrary.snapshot(),synapticMatrix:this.synapticMatrix.snapshot(),
+      retryBackoff:this.compoundRepairRevisionCoordinator?.retryBackoffSnapshot()??null,
     };
     try {
       this.environment.restore(snapshots.world);
       this.openLoopRadar.restore(snapshots.openLoop);
       this.cognitiveSpineScheduler.restore(snapshots.cognitiveSpine);
       this.unifiedCycle.restoreRiskAwareRecovery(snapshots.riskAwareRecovery);
-      if (this.cognitiveImmuneSystem && snapshots.cognitiveHealth !== null) {
-        this.cognitiveImmuneSystem.restore(snapshots.cognitiveHealth);
+      if(this.cognitiveImmuneSystem&&snapshots.cognitiveHealth!==null)this.cognitiveImmuneSystem.restore(snapshots.cognitiveHealth);
+      if(isV3){
+        this.proceduralSkillLibrary.restore(snapshots.proceduralSkills as SkillLibraryState);
+        this.synapticMatrix.restore(snapshots.synapticMatrix as AdaptiveSynapticMatrixState,this.config.synapticAdapterManifestVerifier);
+        this.compoundRepairRevisionCoordinator?.restoreRetryBackoffSnapshot(snapshots.retryBackoff);
       }
-    } catch (error) {
-      const rollbackErrors: unknown[] = [];
-      const rollback = (work: () => void) => { try { work(); } catch (failure) { rollbackErrors.push(failure); } };
-      rollback(() => this.environment.restore(previous.world));
-      rollback(() => this.openLoopRadar.restore(previous.openLoop));
-      rollback(() => this.cognitiveSpineScheduler.restore(previous.cognitiveSpine));
-      rollback(() => this.unifiedCycle.restoreRiskAwareRecovery(previous.riskAwareRecovery));
-      if (this.cognitiveImmuneSystem && previous.cognitiveHealth !== null) {
-        rollback(() => this.cognitiveImmuneSystem!.restore(previous.cognitiveHealth));
-      }
-      if (rollbackErrors.length) throw new AggregateError([error, ...rollbackErrors], 'runtime-checkpoint-owner-restore-and-rollback-failed');
+    } catch(error) {
+      const rollbackErrors:unknown[]=[];
+      const rollback=(work:()=>void)=>{try{work();}catch(failure){rollbackErrors.push(failure);}};
+      rollback(()=>this.environment.restore(previous.world));
+      rollback(()=>this.openLoopRadar.restore(previous.openLoop));
+      rollback(()=>this.cognitiveSpineScheduler.restore(previous.cognitiveSpine));
+      rollback(()=>this.unifiedCycle.restoreRiskAwareRecovery(previous.riskAwareRecovery));
+      if(this.cognitiveImmuneSystem&&previous.cognitiveHealth!==null)rollback(()=>this.cognitiveImmuneSystem!.restore(previous.cognitiveHealth));
+      rollback(()=>this.proceduralSkillLibrary.restore(previous.proceduralSkills));
+      rollback(()=>this.synapticMatrix.restore(previous.synapticMatrix,this.config.synapticAdapterManifestVerifier));
+      if(this.compoundRepairRevisionCoordinator)rollback(()=>this.compoundRepairRevisionCoordinator!.restoreRetryBackoffSnapshot(previous.retryBackoff));
+      if(rollbackErrors.length)throw new AggregateError([error,...rollbackErrors],'runtime-checkpoint-owner-restore-and-rollback-failed');
       throw error;
     }
-    await this.journal.write('info', 'runtime.checkpoint-envelope.restored', {
-      generation: validation.envelope.generation,
-      coreTick: validation.envelope.coreTick,
-      worldTick: validation.envelope.worldTick,
+    await this.journal.write('info','runtime.checkpoint-envelope.restored',{
+      generation:validation.envelope.generation,coreTick:validation.envelope.coreTick,
+      worldTick:validation.envelope.worldTick,version:validation.envelope.version,
     });
-    return true;
+    return validation.envelope.version;
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -753,10 +766,15 @@ export class OrganismRuntime {
       if(restoredTemporalTracks.restored>0){
         await this.journal.write('info','runtime.perception.tracks-restored',restoredTemporalTracks);
       }
-      await this.compoundRepairRevisionCoordinator?.restoreRetryBackoff();
-      this.proceduralSkillLibrary.restore(await this.proceduralSkillStore.load() ?? undefined);
-      this.synapticMatrix.restore(await this.synapticMatrixStore.load() ?? undefined, this.config.synapticAdapterManifestVerifier);
-      // Reconcile every persisted adapter against the host-owned monotonic anchor before
+      const restoredRuntimeCheckpointVersion = await this.restoreRuntimeCheckpointEnvelope();
+      // v1/v2 checkpoints predate the unified learning owners. Their sidecars remain
+      // a compatibility restore; v3 never mixes them with canonical Core state.
+      if (restoredRuntimeCheckpointVersion !== 3) {
+        await this.compoundRepairRevisionCoordinator?.restoreRetryBackoff();
+        this.proceduralSkillLibrary.restore(await this.proceduralSkillStore.load() ?? undefined);
+        this.synapticMatrix.restore(await this.synapticMatrixStore.load() ?? undefined, this.config.synapticAdapterManifestVerifier);
+      }
+      // Reconcile every restored adapter against the host-owned monotonic anchor before
       // the runtime can route to it. A local JSON hash chain is not a rollback-resistant store.
       const replayAnchorStore = this.config.synapticReplayAnchorStore;
       for (const record of this.synapticMatrix.snapshot().adapters) {
@@ -787,7 +805,7 @@ export class OrganismRuntime {
       // Re-verified active records and quarantined replay mismatches are persisted before
       // any cognitive step can use the language adapter path.
       await this.synapticMatrixStore.save(this.synapticMatrix.snapshot());
-      const restoredRuntimeCheckpoint = await this.restoreRuntimeCheckpointEnvelope();
+      const restoredRuntimeCheckpoint = restoredRuntimeCheckpointVersion !== null;
       const restoredOpenLoopState = restoredRuntimeCheckpoint ? null : await this.openLoopStore.load();
       if (!restoredRuntimeCheckpoint) {
         this.openLoopRadar.restore(restoredOpenLoopState ?? undefined);

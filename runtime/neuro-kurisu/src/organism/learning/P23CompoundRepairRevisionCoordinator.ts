@@ -195,11 +195,19 @@ export class P23CompoundRepairRevisionCoordinator {
     return fingerprintCompoundRepairEvidence(rows);
   }
 
-  /** Restore the last retry deadline per skill before background revision becomes available. */
+  /** Restore the retry state from the legacy sidecar. */
   async restoreRetryBackoff(): Promise<void> {
     if (!this.retryBackoffStore) return;
-    const stored = await this.retryBackoffStore.load();
-    if (stored === null || stored === undefined) return;
+    this.restoreRetryBackoffSnapshot(await this.retryBackoffStore.load());
+  }
+
+  /** Restore a generation-bound retry owner after validating every entry. */
+  restoreRetryBackoffSnapshot(stored: unknown): void {
+    if (stored === null || stored === undefined) {
+      this.retryBackoffBySkill.clear();
+      this.retryBackoffPersistenceFailure = null;
+      return;
+    }
     let detached: unknown;
     try { detached = snapshotPlainData(stored); }
     catch { throw new Error('compound-repair-retry-backoff-state-data-boundary-rejected'); }
@@ -239,7 +247,7 @@ export class P23CompoundRepairRevisionCoordinator {
     this.retryBackoffPersistenceFailure = null;
   }
 
-  private retryBackoffSnapshot(): CompoundRepairRetryBackoffSnapshot {
+  retryBackoffSnapshot(): CompoundRepairRetryBackoffSnapshot {
     const entries = [...this.retryBackoffBySkill.entries()]
       .sort(([a], [b]) => compareCanonicalText(a, b))
       .map(([skillId, row]) => ({
