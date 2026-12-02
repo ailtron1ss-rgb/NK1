@@ -3926,7 +3926,7 @@ export class OrganismCore {
             const question = this.cognitiveRuntime.contradictions.open(1)[0]?.claim ?? 'unresolved question from recent experience';
             this.cognitiveRuntime.lifelong.dream(question, this.persisted.facets.embodiment.body.awake ? 'micro' : 'deep', this.persisted.facets.memory.lastRetrievedMemoryIds, budget);
             const beforeMemoryDormant = this.memorySubsystem.memoryOS.statsLight().dormant;
-            this.memorySubsystem.memoryLifecycleAuthority.maintainCanonical({ tick: this.persisted.state.tick, pressure01: .72, maxItems: 1480 });
+            this.memorySubsystem.memoryLifecycleAuthority.maintainCanonical({ tick: this.persisted.state.tick, pressure01: .72, maxItems: Math.round(this.memorySubsystem.memoryOS.capacityLimit() * .925) });
             this.persisted.facets.advanced.memoryLifecycleAuthority = this.memorySubsystem.memoryLifecycleAuthority.snapshot();
             const afterMemoryDormant = this.memorySubsystem.memoryOS.statsLight().dormant;
             this.cognitiveRuntime.lifelong.markMemoryMaintenance(Math.max(0, afterMemoryDormant - beforeMemoryDormant), 0, this.memorySubsystem.memoryOS.statsLight().reconsolidations);
@@ -5963,7 +5963,7 @@ export class OrganismCore {
             interoceptiveError01: clamp(1 - (observation.embodiment?.cognitiveCapacity01 ?? 0.8)),
             uncertainty01: n.uncertainty,
             novelty01: n.novelty,
-            memoryPressure01: clamp(this.memorySubsystem.memoryOS.size() / 1600),
+            memoryPressure01: clamp(this.memorySubsystem.memoryOS.size() / this.memorySubsystem.memoryOS.capacityLimit()),
             developmentalReadiness01: clamp(0.4 + p54Summary.stability01 * 0.35 + (1 - p54Summary.currentError01) * 0.25),
             realityGap01: clamp(p57RealitySummary.meanRealityGap01),
         });
@@ -6232,6 +6232,7 @@ export class OrganismCore {
         const p74RecentModesNow = this.organismSystems.self.p74IntegratedOrganismKernel.snapshot().recentModes.length;
         const p44ExperienceVector = this.embodimentSubsystem.p42Experience.vector();
         const memorySizeNow = this.memorySubsystem.memoryOS.size();
+        const memoryCapacityLimit = this.memorySubsystem.memoryOS.capacityLimit();
         const eventCountNow = this.memorySubsystem.events.size();
         this.developmentalNeural.metaDevelopmental.beginCycle();
         this.developmentalNeural.personalCurriculum.beginCycle();
@@ -7327,7 +7328,7 @@ export class OrganismCore {
             perception: [...p42Central, semanticP41?.scene?.confidence01 ?? 0, p37Sensor.crossModalAgreement01 ?? 0, nativeP41.metrics.audioActivity01 ?? 0, nativeP41.metrics.visionChange01 ?? 0, socialNeuralFrame.higherOrderBelief01, socialNeuralFrame.predictionError01, socialNeuralFrame.confidence01],
             world: [...p27Central, normalizedObservation.worldContext?.uncertainty ?? n.uncertainty, p51Summary.groundingQuality01, p50Summary.selfWorldAlignment01, this.worldSubsystem.worldModelAgreement()],
             self: [p80Central.continuity01, p80Central.coherence01, p80Central.agency01, p80Central.realityAlignment01, identityContinuity.continuity, 1 - identityContinuity.drift, p31MetricsNow.agencyBinding01, n.identityCoherence],
-            memory: [...centralBrainMemoryFeatures, clamp(memorySizeNow / 1600), p59HealthNow, ...hippocampalFeatures],
+            memory: [...centralBrainMemoryFeatures, clamp(memorySizeNow / memoryCapacityLimit), p59HealthNow, ...hippocampalFeatures],
             attention: [this.persisted.facets.memory.attention.confidence ?? 0.5, n.cognitiveLoad, fieldNow.attentionDebt01 ?? 0, n.novelty],
             body: [n.energy, observation.embodiment?.thermalStrain01 ?? .2, observation.embodiment?.cognitiveCapacity01 ?? (1 - n.cognitiveLoad), observation.embodiment?.awake === false ? 0 : 1],
             motivation: [n.goalPressure, n.socialNeed, n.uncertainty, n.novelty],
@@ -7367,7 +7368,7 @@ export class OrganismCore {
             metacognitive01: clamp(this.persisted.facets.consciousness.metacognition.metacognitiveAccuracy * .55 + metacognitiveNeuralFrame.predictionCalibration01 * .45), predictionError01: state.predictionError, uncertainty01: n.uncertainty, novelty01: n.novelty,
             grounding01: p51Summary.groundingQuality01, causal01: p50Summary.selfWorldAlignment01,
             bodyEnergy01: n.energy, thermal01: observation.embodiment?.thermalStrain01 ?? .2, cognitiveCapacity01: observation.embodiment?.cognitiveCapacity01 ?? (1 - n.cognitiveLoad),
-            memoryPressure01: clamp(memorySizeNow / 1600), socialNeed01: n.socialNeed, goalPressure01: n.goalPressure, realityGap01: p57RealitySummary.meanRealityGap01
+            memoryPressure01: clamp(memorySizeNow / memoryCapacityLimit), socialNeed01: n.socialNeed, goalPressure01: n.goalPressure, realityGap01: p57RealitySummary.meanRealityGap01
         });
         const identityDecision = this.selfSubsystem.p60IdentityGuardian.evaluate({
             continuity01: identityContinuity.continuity, drift01: identityContinuity.drift,
@@ -7392,7 +7393,7 @@ export class OrganismCore {
             p58: { mode: p58Frame.mode, stability01: p58Frame.stability01, integrated01: p58Frame.integrated01, realityGap01: p58Frame.realityGap01 },
             p59: { mode: p59Plan.mode, priority01: p59Plan.priority01, retentionBias01: p59Plan.retentionBias01 }, p60: identityDecision,
             predictionError01: state.predictionError, uncertainty01: n.uncertainty, novelty01: n.novelty, identity01: identityContinuity.continuity,
-            bodyEnergy01: n.energy, thermal01: observation.embodiment?.thermalStrain01 ?? .2, memoryPressure01: clamp(memorySizeNow / 1600), realityGap01: p57RealitySummary.meanRealityGap01,
+            bodyEnergy01: n.energy, thermal01: observation.embodiment?.thermalStrain01 ?? .2, memoryPressure01: clamp(memorySizeNow / memoryCapacityLimit), realityGap01: p57RealitySummary.meanRealityGap01,
         });
         const decisionWorkspaceCandidates = governedCandidates.slice(0, 8).map(c => ({
             id: c.id, source: 'decision', salience: clamp(c.score),
@@ -7472,7 +7473,7 @@ export class OrganismCore {
             predictionError01: state.predictionError, uncertainty01: n.uncertainty, novelty01: n.novelty,
             grounding01: p51Summary.groundingQuality01, causal01: p50Summary.selfWorldAlignment01,
             bodyEnergy01: n.energy, thermal01: observation.embodiment?.thermalStrain01 ?? .2, cognitiveCapacity01: observation.embodiment?.cognitiveCapacity01 ?? (1 - n.cognitiveLoad),
-            memoryPressure01: clamp(memorySizeNow / 1600), socialNeed01: n.socialNeed, goalPressure01: effectiveGoalPressure, realityGap01: p57RealitySummary.meanRealityGap01,
+            memoryPressure01: clamp(memorySizeNow / memoryCapacityLimit), socialNeed01: n.socialNeed, goalPressure01: effectiveGoalPressure, realityGap01: p57RealitySummary.meanRealityGap01,
             memoryHealth01: p59HealthNow, agency01: p31MetricsNow.agencyBinding01,
             externalInput: Boolean(observation.text), identityDecision, p58Mode: p58Frame.mode, p58Stability01: p58Frame.stability01,
             p63Mode: p63Plan.mode, p63Priority01: p63Plan.priority01, retrievalQuality01: p62Frame.retrievalQuality01,
@@ -7512,9 +7513,11 @@ export class OrganismCore {
             mode: p64Frame.mode,
         })));
         const experienceBeforeTick = this.memorySubsystem.experienceContinuum.summary();
+        const canonicalMemoryCapacity = memoryCapacityLimit;
         const p75Plan = this.memorySubsystem.p75MemoryContinuumOS.plan({
             tick: state.tick,
-            pressure01: clamp((memorySizeNow / 1600) * .5 + n.cognitiveLoad * .25 + p66Homeostasis.pressure01 * .25),
+            maxCanonicalItems: canonicalMemoryCapacity,
+            pressure01: clamp((memorySizeNow / canonicalMemoryCapacity) * .5 + n.cognitiveLoad * .25 + p66Homeostasis.pressure01 * .25),
             recentEpisodes: this.persisted.traces.length,
             semanticNodes: this.persisted.facets.memory.semanticGraph.nodes.length,
             activeGoals: this.persisted.goals.filter(g => g.status === 'active').length,
@@ -7726,14 +7729,14 @@ export class OrganismCore {
                 causal: 0, neural: 0, kernel: 0, resource: 0, policy: canonicalPolicySignal,
             });
         }
-        const p82Progress = this.organismSystems.research.p82RealityProgress.observe({ tick: state.tick, capability01: this.governanceSubsystem.p73CapabilityLedger.summary().currentCapability01, complexity01: clamp((this.persisted.traces.length / 320) * .3 + (this.persisted.facets.memory.eventLog.length / 768) * .25 + (memorySizeNow / 1600) * .25 + (1 - p80Self.coherence01) * .2), externalEvidence: Boolean(observation.success != null || observation.reward != null), identity01: p76Identity.continuity01, continuity01: identityContinuity.continuity });
+        const p82Progress = this.organismSystems.research.p82RealityProgress.observe({ tick: state.tick, capability01: this.governanceSubsystem.p73CapabilityLedger.summary().currentCapability01, complexity01: clamp((this.persisted.traces.length / 320) * .3 + (this.persisted.facets.memory.eventLog.length / 768) * .25 + (memorySizeNow / memoryCapacityLimit) * .25 + (1 - p80Self.coherence01) * .2), externalEvidence: Boolean(observation.success != null || observation.reward != null), identity01: p76Identity.continuity01, continuity01: identityContinuity.continuity });
         const p74Frame = this.organismSystems.self.p74IntegratedOrganismKernel.evaluate({
             tick: state.tick, at: state.at, identity01: p76Identity.continuity01, identityDrift01: p76Identity.drift01,
             grounding01: p51Summary.groundingQuality01, causal01: p50Summary.selfWorldAlignment01,
             predictionAccuracy01: 1 - state.predictionError, uncertainty01: n.uncertainty, novelty01: n.novelty, socialNeed01: n.socialNeed,
             goalPressure01: effectiveGoalPressure, energy01: n.energy, thermal01: observation.embodiment?.thermalStrain01 ?? .2,
             cognitiveCapacity01: observation.embodiment?.cognitiveCapacity01 ?? (1 - n.cognitiveLoad),
-            memoryHealth01: p59HealthNow, memoryPressure01: clamp(memorySizeNow / 1600),
+            memoryHealth01: p59HealthNow, memoryPressure01: clamp(memorySizeNow / memoryCapacityLimit),
             homeostaticPressure01: p66Homeostasis.pressure01, workspace01: p61Frame.integration01,
             metacognitive01: clamp(this.persisted.facets.consciousness.metacognition.metacognitiveAccuracy * .55 + metacognitiveNeuralFrame.predictionCalibration01 * .45),
             realityGap01: p57RealitySummaryNow.meanRealityGap01,
@@ -8354,7 +8357,7 @@ export class OrganismCore {
             complexity01: clamp(
                 (this.persisted.traces.length / 320) * .35 +
                 (this.persisted.facets.memory.eventLog.length / 768) * .25 +
-                (memorySizeNow / 1600) * .40,
+                (memorySizeNow / memoryCapacityLimit) * .40,
             ),
             externalEvidence: Boolean(observation.success != null || observation.reward != null),
             outcome01: observation.success ?? observation.reward ?? null,
@@ -8362,7 +8365,7 @@ export class OrganismCore {
         const researchOutcomeInput: import('../system/P77RealityExperimentOS.ts').P77Outcome = { capabilityId: 'organism-outcome', before01: clamp(selectedIntent?.predictedUtility ?? p73Capability.capability01), after01: clamp(observation.success ?? observation.reward ?? 0), evidence: observation.success != null || observation.reward != null ? 'external-outcome' : 'none', context: `mode=${p74Frame.mode};memory=${p75Plan.retrievalFocus};action=${selectedIntent?.action ?? 'none'}` };
         const researchInvocationStartedAt = Date.now();
         this.organismSystems.research.p77RealityExperimentOS.record(state.tick, researchOutcomeInput);
-        this.organismSystems.research.p77RealityExperimentOS.noteComplexity(clamp((this.persisted.traces.length / 320) * .25 + (this.persisted.facets.memory.eventLog.length / 768) * .25 + (memorySizeNow / 1600) * .25 + (p74RecentModesNow / 32) * .25));
+        this.organismSystems.research.p77RealityExperimentOS.noteComplexity(clamp((this.persisted.traces.length / 320) * .25 + (this.persisted.facets.memory.eventLog.length / 768) * .25 + (memorySizeNow / memoryCapacityLimit) * .25 + (p74RecentModesNow / 32) * .25));
         const researchOutcomeSnapshot = this.organismSystems.research.p77RealityExperimentOS.snapshot();
         recordSubsystemInvocation('research', 'P77RealityExperimentOS.record', 'completed', {
             tick: state.tick, capabilityId: researchOutcomeInput.capabilityId,
@@ -8950,7 +8953,7 @@ export class OrganismCore {
                 storageCost01: clamp(memItem.content.length / 1800),
                 estimatedBytes: Math.max(128, new TextEncoder().encode(JSON.stringify({ content: memItem.content, context: memItem.context, tags: memItem.tags, links: { s: memItem.semanticLinks, c: memItem.causalLinks, t: memItem.temporalLinks }, confidence: memItem.confidence })).byteLength),
                 memoryBytesUsed: Math.max(0, Number(this.memorySubsystem.memoryOS.residencyDiagnostics().estimatedBytes ?? 0)),
-                memoryByteBudget: Math.max(262144, Math.min(1048576, Math.floor((p75Plan.canonicalBudget || 768) * 720))),
+                memoryByteBudget: this.memorySubsystem.memoryOS.budgetDiagnostics().byteBudget,
                 provenanceConfidence01: memoryConfidence,
                 pressure01: p66Homeostasis.pressure01,
             });
@@ -9028,7 +9031,11 @@ export class OrganismCore {
                 ...(this.organismSystems.memory.memoryWritePolicy.getMode() === 'off' ? {} : {
                     valueAdjustment: (row: { id: string }) => this.organismSystems.memory.memoryWritePolicy.evictionWeight01(row.id),
                 }),
-                maxItems: p66Homeostasis.pressure01 > .92 ? Math.min(720, p75Plan.canonicalBudget) : p66Homeostasis.pressure01 > .78 ? Math.min(960, p75Plan.canonicalBudget) : p75Plan.canonicalBudget,
+                maxItems: p66Homeostasis.pressure01 > .92
+                    ? Math.min(canonicalMemoryCapacity > 1600 ? Math.round(canonicalMemoryCapacity * .72) : 720, p75Plan.canonicalBudget)
+                    : p66Homeostasis.pressure01 > .78
+                        ? Math.min(canonicalMemoryCapacity > 1600 ? Math.round(canonicalMemoryCapacity * .84) : 960, p75Plan.canonicalBudget)
+                        : p75Plan.canonicalBudget,
                 ...(state.tick % 32 === 0 || p66Homeostasis.pressure01 > .82 ? {
                     hotBudget: p75Plan.hotBudget, warmBudget: p75Plan.warmBudget, coldBudget: p75Plan.coldBudget, identityTension01: p75Plan.retrievalFocus === 'identity-critical' ? .78 : experienceBeforeTick.identityGravity.tension01,
                 } : {}),
@@ -9101,7 +9108,7 @@ export class OrganismCore {
             workingSet01: clamp(
                 (this.persisted.traces.length / 320) * .25 +
                 (this.persisted.facets.memory.eventLog.length / 768) * .25 +
-                (memorySizeNow / 1600) * .5,
+                (memorySizeNow / memoryCapacityLimit) * .5,
             ),
             energy01: n.energy,
             pressure01: clamp(p66Homeostasis.pressure01 + p71Consistency.repairPressure01 * .25),
@@ -12644,7 +12651,7 @@ export class OrganismCore {
         const replayUpdatesP23 = this.developmentalNeural.p23Learning.replayPending(this.persisted.traces, this.cognitiveRuntime.adaptivePolicy);
         const replayUpdates = replayUpdatesP23;
         const memoryPromotions = this.cognitiveRuntime.longitudinal.consolidateMemory({ items: this.memorySubsystem.memoryOS.snapshot().items.map(i => ({ id: i.id, epistemicStatus: i.epistemicStatus, confidence: i.confidence, source: i.source, entities: i.entities, semanticLinks: i.semanticLinks, predictionError: i.predictionError })) });
-        this.memorySubsystem.memoryLifecycleAuthority.maintainCanonical({ tick: this.persisted.state.tick, pressure01: .5, maxItems: 1600 });
+        this.memorySubsystem.memoryLifecycleAuthority.maintainCanonical({ tick: this.persisted.state.tick, pressure01: .5, maxItems: this.memorySubsystem.memoryOS.capacityLimit() });
         this.persisted.facets.learning.adaptivePolicy = this.cognitiveRuntime.adaptivePolicy.snapshot();
         this.persisted.facets.learning.p23 = this.developmentalNeural.p23Learning.snapshot();
         this.persisted.facets.cognition.contextualWorld = this.worldSubsystem.contextualWorld.snapshot();
