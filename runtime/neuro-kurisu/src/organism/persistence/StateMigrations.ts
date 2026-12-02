@@ -359,6 +359,8 @@ export interface PersistedShapeCurrent {
   corticalHierarchy?: ReturnType<import('../system/CorticalHierarchyEngine.ts').CorticalHierarchyEngine['snapshot']>;
   brainstemArousalSleep?: ReturnType<import('../system/BrainstemArousalSleepScheduler.ts').BrainstemArousalSleepScheduler['snapshot']>;
   motorLearningLoop?: ReturnType<import('../system/CerebellarBasalGangliaMotorLoop.ts').CerebellarBasalGangliaMotorLoop['snapshot']>;
+  hypothalamicHomeostasis?: ReturnType<import('../system/HypothalamicHomeostasisController.ts').HypothalamicHomeostasisController['snapshot']>;
+  unifiedBrain?: ReturnType<import('../brain/UnifiedBrainSystem.ts').UnifiedBrainSystem['snapshot']>;
   hexisAdaptation?: import('../integration/hexis/HexisAdaptationFabric.ts').HexisAdaptationState;
   lettaGovernanceAdaptation?: import('../integration/letta/LettaGovernanceAdaptationFabric.ts').LettaGovernanceAdaptationState;
   };
@@ -1431,6 +1433,9 @@ export function migratePersistedOrganism(input: unknown): PersistedShapeCurrent 
       thalamocorticalGate: (raw.system as any)?.thalamocorticalGate ?? undefined,
       corticalHierarchy: raw.system?.corticalHierarchy ?? undefined,
       brainstemArousalSleep: (raw.system as any)?.brainstemArousalSleep ?? undefined,
+      motorLearningLoop: (raw.system as any)?.motorLearningLoop ?? undefined,
+      hypothalamicHomeostasis: (raw.system as any)?.hypothalamicHomeostasis ?? undefined,
+      unifiedBrain: (raw.system as any)?.unifiedBrain ?? undefined,
       hexisAdaptation: raw.system?.hexisAdaptation ?? undefined,
       lettaGovernanceAdaptation: raw.system?.lettaGovernanceAdaptation ?? undefined,
     },
