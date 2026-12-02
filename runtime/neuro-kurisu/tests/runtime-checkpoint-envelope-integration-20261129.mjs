@@ -44,6 +44,7 @@ test('forced Runtime flush writes one validated v2 envelope into the canonical C
     assert.equal(envelope.worldTick, world.snapshot.tick);
     assert.equal(runtime.runtimeCheckpointDiagnostics().restoreStatus, 'validated');
     assert.equal(runtime.runtimeCheckpointDiagnostics().generation, envelope.generation);
+    assert.equal(runtime.runtimeCheckpointDiagnostics().manifestHash, envelope.manifestHash);
     const migrated = migratePersistedOrganism(persisted);
     assert.deepEqual(migrated.system.runtimeCheckpointEnvelope, envelope,
       'StateMigrations must preserve a validated canonical v2 envelope');

@@ -2757,7 +2757,7 @@ export class OrganismCore {
             restoreStatus: 'validated' as const,
             generation: validation.envelope.generation,
             checkpointId: validation.envelope.checkpointId,
-            manifestHash: validation.envelope.version === 2 ? validation.envelope.manifestHash : null,
+            manifestHash: validation.envelope.version >= 2 ? validation.envelope.manifestHash : null,
             ownerCount: Object.keys(validation.envelope.ownerHashes).length,
             reason: null,
         };
