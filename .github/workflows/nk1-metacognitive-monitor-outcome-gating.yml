@@ -1,6 +1,8 @@
 name: NK1 metacognitive outcome provenance and unknown-feedback gate
 
 on:
+  push:
+    branches: [port/metacognitive-outcome-provenance-current-20261202]
   pull_request:
     branches: [workpass70-source]
     paths:
