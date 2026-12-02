@@ -7,7 +7,53 @@ import { inflateRawSync } from 'node:zlib';
 import { OrganismRuntime } from '../src/organism/core/OrganismRuntime.ts';
 import { migratePersistedOrganism } from '../src/organism/persistence/StateMigrations.ts';
 
-test('forced Runtime flush writes one validated v2 envelope into the canonical Core state', async () => {
+test('P23 retry/backoff changes commit through the canonical Runtime checkpoint', async () => {
+  const initial = { schemaVersion: 1, entries: [] };
+  const changed = {
+    schemaVersion: 1,
+    entries: [{
+      skillId: 'checkpoint-skill',
+      evidenceDigest: 'a'.repeat(64),
+      attempts: 1,
+      retryAfter: 123456789,
+      category: 'revision-generation-or-evaluation-failed',
+    }],
+  };
+  const makeProbe = (revise) => {
+    const runtime = Object.create(OrganismRuntime.prototype);
+    runtime.queue = Promise.resolve();
+    runtime.initialized = true;
+    runtime.journal = { write: async () => undefined };
+    let snapshot = structuredClone(initial);
+    runtime.compoundRepairRevisionCoordinator = {
+      retryBackoffSnapshot: () => structuredClone(snapshot),
+      reviseFromObservedRepairs: async (skillId) => revise(skillId, value => { snapshot = structuredClone(value); }),
+    };
+    let flushes = 0;
+    runtime.core = { flush: async () => { flushes += 1; } };
+    return { runtime, flushCount: () => flushes };
+  };
+
+  const success = makeProbe((_skillId, setSnapshot) => {
+    setSnapshot(changed);
+    return { status: 'candidate-staged', skillId: 'checkpoint-skill', candidateId: 'candidate-1', repairEvidenceCount: 1 };
+  });
+  const result = await success.runtime.reviseCompoundSkillsFromObservedRepairs('checkpoint-skill');
+  assert.equal(result.status, 'candidate-staged');
+  assert.equal(success.flushCount(), 1, 'successful backoff cleanup must advance the canonical checkpoint');
+
+  const failure = makeProbe((_skillId, setSnapshot) => {
+    setSnapshot(changed);
+    throw new Error('injected-p23-revision-failure');
+  });
+  await assert.rejects(
+    failure.runtime.reviseCompoundSkillsFromObservedRepairs('checkpoint-skill'),
+    /injected-p23-revision-failure/,
+  );
+  assert.equal(failure.flushCount(), 1, 'failure backoff must be committed before the original error is returned');
+});
+
+test('forced Runtime flush writes one validated v3 envelope into the canonical Core state', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'nk1-runtime-checkpoint-envelope-'));
   const stateFile = path.join(directory, 'organism.json');
   const runtime = new OrganismRuntime({

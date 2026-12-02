@@ -2516,7 +2516,33 @@ export class OrganismRuntime {
       if(!this.compoundRepairRevisionCoordinator) {
         throw new Error('compound-repair-revision-provider-not-configured');
       }
-      const result=await this.compoundRepairRevisionCoordinator.reviseFromObservedRepairs(skillId);
+      const retryBackoffBefore = JSON.stringify(this.compoundRepairRevisionCoordinator.retryBackoffSnapshot());
+      let result: Awaited<ReturnType<P23CompoundRepairRevisionCoordinator['reviseFromObservedRepairs']>> | null = null;
+      let revisionFailed = false;
+      let revisionError: unknown;
+      try {
+        result = await this.compoundRepairRevisionCoordinator.reviseFromObservedRepairs(skillId);
+      } catch (error) {
+        revisionFailed = true;
+        revisionError = error;
+      }
+      const retryBackoffAfter = JSON.stringify(this.compoundRepairRevisionCoordinator.retryBackoffSnapshot());
+      if (retryBackoffAfter !== retryBackoffBefore) {
+        // Retry/backoff is now part of the canonical v3 owner set. Its previous
+        // standalone JSON write is only a compatibility mirror, not a commit.
+        // Persist both success-side cleanup and failure-side backoff before this
+        // serialized Runtime mutation can return to its caller.
+        try {
+          await this.core.flush();
+        } catch (checkpointError) {
+          throw new AggregateError(
+            revisionFailed ? [revisionError, checkpointError] : [checkpointError],
+            'compound-repair-retry-backoff-canonical-checkpoint-failed',
+          );
+        }
+      }
+      if (revisionFailed) throw revisionError;
+      if (!result) throw new Error('compound-repair-revision-outcome-missing');
       await this.journal.write('info','runtime.p23.compound-repair-revision.completed',{
         skillId,status:result.status,repairEvidenceCount:result.repairEvidenceCount,
         ...(result.status==='candidate-staged'?{candidateId:result.candidateId}:{}),
