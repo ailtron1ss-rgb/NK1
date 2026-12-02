@@ -9,6 +9,7 @@ import { CorticalHierarchyEngine } from '../system/CorticalHierarchyEngine.ts';
 import { CerebellarBasalGangliaMotorLoop } from '../system/CerebellarBasalGangliaMotorLoop.ts';
 import { BrainstemArousalSleepScheduler } from '../system/BrainstemArousalSleepScheduler.ts';
 import { HypothalamicHomeostasisController } from '../system/HypothalamicHomeostasisController.ts';
+import { UnifiedBrainSystem } from '../brain/UnifiedBrainSystem.ts';
 
 const clamp=(x:number)=>Math.max(0,Math.min(1,Number.isFinite(x)?x:0));
 
@@ -24,6 +25,7 @@ export interface CognitiveKernelArbitrationResult {
   motorLoop: ReturnType<CerebellarBasalGangliaMotorLoop['observe']>;
   brainstem: ReturnType<BrainstemArousalSleepScheduler['tick']>;
   homeostasis: ReturnType<HypothalamicHomeostasisController['tick']>;
+  unifiedBrain: ReturnType<UnifiedBrainSystem['tick']>;
 }
 
 /**
@@ -43,6 +45,7 @@ export class CognitiveKernelCoordinator {
   private readonly motorLoop: CerebellarBasalGangliaMotorLoop;
   private readonly brainstem: BrainstemArousalSleepScheduler;
   private readonly homeostasis: HypothalamicHomeostasisController;
+  private readonly unifiedBrain: UnifiedBrainSystem;
   constructor(p61: P61IntegratedMindKernel, p64: P64IntegratedOrganismDynamics) {
     this.p61 = p61;
     this.p64 = p64;
@@ -54,6 +57,7 @@ export class CognitiveKernelCoordinator {
     this.motorLoop = new CerebellarBasalGangliaMotorLoop();
     this.brainstem = new BrainstemArousalSleepScheduler();
     this.homeostasis = new HypothalamicHomeostasisController();
+    this.unifiedBrain = new UnifiedBrainSystem();
   }
 
   integrateAndArbitrate(
@@ -152,7 +156,42 @@ export class CognitiveKernelCoordinator {
     const previewCereb = cerebellarByAction.get(previewAction);
     const previewBg = bgByAction.get(previewAction);
     const motorFrame = this.motorLoop.observe({action:previewAction,predictedUtility01:clamp(gatedCandidates.find(c=>c.action===previewAction)?.predictedUtility??.5),cerebellarForwardError01:clamp(previewCereb?.forwardError01??p64Signals.predictionError01),cerebellarCorrection01:previewCereb?.correction01??0,basalGangliaGate01:clamp(previewBg?.gate01??.5),reward01:.5,surprise01:p64Signals.predictionError01,energy01:p64Signals.bodyEnergy01,cognitiveCapacity01:p64Signals.cognitiveCapacity01,tick:p61Input.tick});
-    return { p61: p61Frame, p64: p64Frame, candidates:gatedCandidates, basalGanglia:bgFrame, cerebellar:cerebellarFrame, computePlan, corticalHierarchy:corticalFrame, thalamus:closedGate, motorLoop:motorFrame, brainstem:brainstemFrame, homeostasis:homeostasisFrame };
+    // Nucleus/projection-level structural brain layer. It consumes the scalar
+    // signals and frames already computed above; it does not own or replace any
+    // of them, so the existing arbitration math is unchanged.
+    const conflictSignal = p64Signals.conflictPressure01 ?? p64Signals.uncertainty01;
+    const unifiedBrain = this.unifiedBrain.tick({
+      tick: p61Input.tick,
+      dopamine01: p64Signals.dopamine01 ?? .5,
+      norepinephrine01: clamp(Math.max(p64Signals.uncertainty01, p64Signals.predictionError01 * .8)),
+      acetylcholine01: clamp(.4 + p64Signals.novelty01 * .4),
+      serotonin01: clamp(.55 - conflictSignal * .2),
+      rewardPredictionError01: p64Signals.predictionError01,
+      novelty01: p64Signals.novelty01,
+      uncertainty01: p64Signals.uncertainty01,
+      socialNeed01: p64Signals.socialNeed01,
+      bodyEnergy01: p64Signals.bodyEnergy01,
+      thermal01: p64Signals.thermal01,
+      cognitiveLoad01: p64Signals.memoryPressure01,
+      sleepPressure01: p64Signals.homeostaticPressure01 ?? p64Signals.memoryPressure01,
+      conflict01: conflictSignal,
+      arousal01: closedGate.broadcast01,
+      trnDrive01: conflictSignal,
+      streams: {
+        visual: p64Signals.externalInput ? .55 : .2,
+        auditory: p64Signals.externalInput ? .5 : .15,
+        somatosensory: .3,
+        attention: clamp(p61Input.workspace01),
+        executive: clamp(p64Signals.goalPressure01),
+        limbic: clamp(p64Signals.socialNeed01),
+      },
+      interoceptivePredictionError01: p64Signals.uncertainty01,
+      interoceptiveSalience01: clamp(Math.max(p64Signals.uncertainty01, p64Signals.homeostaticPressure01 ?? 0)),
+      allostaticLoad01: homeostasisFrame.allostaticLoad01,
+      candidates: gatedCandidates.map(c => ({ action:c.action, score:c.score, predictedUtility:c.predictedUtility, confidence01:c.confidence01 })),
+      corticalActivations: { PFC: clamp(p64Frame.integration01), PMC: clamp(p64Signals.goalPressure01), PCC: clamp(p61Frame.integration01) },
+    });
+    return { p61: p61Frame, p64: p64Frame, candidates:gatedCandidates, basalGanglia:bgFrame, cerebellar:cerebellarFrame, computePlan, corticalHierarchy:corticalFrame, thalamus:closedGate, motorLoop:motorFrame, brainstem:brainstemFrame, homeostasis:homeostasisFrame, unifiedBrain };
   }
 
   finalize<T extends { action: ActionKind; score: number }>(candidates: T[], userRequestedAction: ActionKind | null | undefined, p64Frame: P64Frame) {
@@ -168,6 +207,7 @@ export class CognitiveKernelCoordinator {
     motorLoop?: ReturnType<CerebellarBasalGangliaMotorLoop['snapshot']>;
     brainstem?: ReturnType<BrainstemArousalSleepScheduler['snapshot']>;
     homeostasis?: ReturnType<HypothalamicHomeostasisController['snapshot']>;
+    unifiedBrain?: ReturnType<UnifiedBrainSystem['snapshot']>;
   } | null) {
     this.thalamus.restore(input?.thalamus);
     this.basalGanglia.restore(input?.basalGanglia);
@@ -177,11 +217,12 @@ export class CognitiveKernelCoordinator {
     this.motorLoop.restore(input?.motorLoop);
     this.brainstem.restore(input?.brainstem);
     this.homeostasis.restore(input?.homeostasis);
+    this.unifiedBrain.restore(input?.unifiedBrain);
   }
 
   recordOutcome(action:string,predicted01:number,actual01:number,surprise01:number,tick:number){ const thalamus=this.thalamus.recordOutcome(action,predicted01,actual01,surprise01,tick); const cerebellar=this.cerebellum.recordOutcome(action,predicted01,actual01,surprise01,tick); const cortical=this.corticalHierarchy.recordOutcome(action,predicted01,actual01,surprise01,tick); const bg=this.basalGanglia.snapshot().actionValues[action] ?? 0; const motor=this.motorLoop.observe({action,predictedUtility01:predicted01,cerebellarForwardError01:cerebellar.targetError01,cerebellarCorrection01:cerebellar.bias01,basalGangliaGate01:clamp(.5+bg*.5),reward01:actual01,surprise01,energy01:.8,cognitiveCapacity01:.8,tick}); return {thalamus,cerebellar,cortical,motor}; }
 
   snapshot() {
-    return { p61: this.p61.snapshot(), p64: this.p64.snapshot(), thalamus:this.thalamus.snapshot(), basalGanglia:this.basalGanglia.snapshot(), cerebellar:this.cerebellum.snapshot(), computeGovernor:this.computeGovernor.snapshot(), corticalHierarchy:this.corticalHierarchy.snapshot(), motorLoop:this.motorLoop.snapshot(), brainstem:this.brainstem.snapshot(), homeostasis:this.homeostasis.snapshot() };
+    return { p61: this.p61.snapshot(), p64: this.p64.snapshot(), thalamus:this.thalamus.snapshot(), basalGanglia:this.basalGanglia.snapshot(), cerebellar:this.cerebellum.snapshot(), computeGovernor:this.computeGovernor.snapshot(), corticalHierarchy:this.corticalHierarchy.snapshot(), motorLoop:this.motorLoop.snapshot(), brainstem:this.brainstem.snapshot(), homeostasis:this.homeostasis.snapshot(), unifiedBrain:this.unifiedBrain.snapshot() };
   }
 }
