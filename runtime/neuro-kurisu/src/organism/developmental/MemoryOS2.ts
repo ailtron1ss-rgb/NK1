@@ -929,7 +929,7 @@ export class MemoryOS2{
   * memory temperature, stale counters, or retrieval diagnostics on this instance.
   */
  previewRetrieveWithDiagnostics(query:string,limit=8,goalRelevance=0,identityRelevance=0,temporalOptions:MemoryTemporalQueryOptions={}){
-   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled});
+   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled,maxItems:this.maxItems,byteBudget:this.state.byteBudget,embeddingProvider:this.embeddingProvider??null});
    isolated.restore(this.snapshot());
    const items=isolated.retrieve(query,limit,goalRelevance,identityRelevance,temporalOptions,true) as MemoryItem2[];
    return {items,diagnostics:isolated.retrievalDiagnostics(),policy:isolated.adaptivePolicyDiagnostics()};
@@ -947,7 +947,7 @@ export class MemoryOS2{
    if(!Number.isSafeInteger(limit)||limit<1||limit>64)throw new RangeError('memory-ranked-channel-preview-result-limit-invalid');
    const boundedChannelLimit=maxPerChannel;
    const boundedResultLimit=limit;
-   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled,embeddingProvider:null});
+   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled,maxItems:this.maxItems,byteBudget:this.state.byteBudget,embeddingProvider:null});
    isolated.restore(this.snapshot());
    isolated.captureRankedChannelIds=true;
    isolated.rankedChannelCaptureLimit=boundedChannelLimit;
