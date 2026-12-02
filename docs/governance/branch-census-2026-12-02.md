@@ -139,3 +139,52 @@ A lexical scan found **299** branch names containing markers such as `-vN`, `-rN
 - This JSONL is a fully paginated inventory of current branch refs plus current open-PR head/base associations.
 - It is not a full historical PR crosswalk; closed and merged PR history still needs to be joined for each candidate family.
 - Commit timestamps and complete commit lists are not embedded here. Fetch them for selected candidates before retirement.
+
+## File-tree and content similarity audit — 2026-12-02
+
+A second-stage inspection fetched complete recursive Git trees for 24 branch heads across 6 multi-version families. Comparison used full relative file paths, file counts, blob SHA identity (exact file content), and per-path sizes. These are actual repository trees, not filename-only guesses.
+
+Across the six sampled families there were 37 pairwise comparisons:
+- File-path Jaccard similarity ranged from 99.81% to 100%.
+- Exact blob matches among shared paths ranged from 99.68% to 99.98%.
+- Mean values across rounded pair results were approximately 99.95% path overlap and 99.91% exact-content match.
+- Each sampled family contains multiple refs with almost the same ~9,600–10,000-file repository snapshot. Most differences are concentrated in a small set of files, while some branches add whole tests, workflows, docs, or modules.
+
+| Version family | Refs inspected | Files per tree | Path overlap | Exact blob match among shared paths | Changed paths vs anchor |
+|---|---:|---:|---:|---:|---:|
+| Ed25519 approval-encoding closure | 5 | 9,693–9,694 | 99.97–100% | 99.89–99.96% | 5–10 |
+| Browser affect coherence | 4 | 9,888–9,907 | 99.81–99.98% | 99.93–99.97% | 9–26 |
+| Strict Ed25519 approval encoding | 4 | 9,671–9,673 | 99.98–100% | 99.89–99.98% | 2–13 |
+| Unified substrate runtime integration | 4 | 9,695–9,710 | 99.82–99.98% | 99.68–99.93% | 41–48 |
+| VRM normalized motor | 4 | 9,918–9,920 | 99.98–100% | 99.93–99.96% | 4–9 |
+| Affect restore integrity | 3 | 9,960–9,970 | 99.90–99.97% | 99.88–99.93% | 11–14 |
+
+### What source inspection revealed
+
+1. Ed25519 approval-encoding closure is not five interchangeable copies. The r3 tree has a materially stricter SkillRevisionGate.ts than r4: malformed persisted rows are validated as unknown data, numeric thresholds are rejected when out of bounds, and cross-family holdout pairs are explicitly rejected and counted. The r4 version uses looser coercion/clamping and simpler validation. The r3 test exercises malformed rows, invalid options, replayed receipts, and cross-family pairs. This is a concrete example where the shorter implementation is not necessarily better. Workflow/docs differences still need selective retention.
+
+2. Browser affect coherence contains additive subsystems. The final tree adds an Inspect AI evidence evaluator with exporter, tests, and documentation. rebased2 contains those additions plus a LongMemEval memory adapter, benchmark runner, tests, workflow, and package changes. rebased differs in a smaller set of browser voice/license-evidence files. The extra modules are not duplicate noise; they are candidate features to preserve while reconciling changed avatar prosody and workflow files.
+
+3. Strict Ed25519 approval encoding has a near-identical late pair. r4 and r5 differ in only two paths in the inspected tree. The later tree also contains tools/supervised-service-specs.mjs and its test, absent from earlier r2/r3 snapshots. Changed persistence, supervisor, and candidate-store files still require behavioral review before selecting a canonical implementation.
+
+4. Unified substrate runtime integration has the widest divergence in this sample. Its four trees still share at least 9,694 file paths, but 41–48 paths differ against the r4 anchor. Differences include core learning/promotion code, runtime wiring, workflows, tests, and WORKPASS documentation. Treat this family as a layered integration candidate, not something to collapse by keeping the newest suffix.
+
+5. VRM normalized motor has a clear additive implementation candidate. rebased2 and source-sync introduce app/src/components/avatar/embodimentUiBridge.ts and app/scripts/embodiment-ui-bridge.test.mjs; AvatarStage.tsx wires semantic body projection and renderer handoff into the UI. The bridge explicitly declares renderer capabilities and unsupported channels. Tests cover state projection, clamping, renderer capabilities, handoff, and monotonic crossfade. Preserve this unique work pending execution of its tests.
+
+6. Affect restore integrity is a feature-layer family, not merely three snapshots. The rebased tree adds InteroceptivePrecisionAllocator, B306 outcome-attribution workflow/tests, and cross-lingual memory bridge tests, while changing MemoryOS2.ts, OrganismCore.ts, and interoceptive components. These additions need evaluation and selective integration, not disposal as a rebased duplicate.
+
+### Quantified scope and limits
+
+- The lexical candidate scan identifies 38 multi-ref name families containing 95 refs out of 1,217 total refs.
+- Full tree-level comparison is complete for 6 of those 38 families / 24 refs. In these six, all 24 refs are structurally near-identical snapshots, but the differences include real feature additions and code-quality regressions/improvements.
+- Therefore 95 is a candidate pool, not a count of proven duplicates. The other 32 families still need tree and source inspection. Branches with unrelated names may also be semantically similar and are not included in this lexical pool.
+- The six-family sample suggests one canonical line per feature family plus selective porting of unique files/stronger implementations. It does not justify deleting any branch yet.
+- Estimated long-term active working set: 15–30 branches (one integration line plus roughly 10–20 focused feature/maintenance lines). This is a target architecture, not a deletion count. Unique unmerged work must first be integrated or explicitly archived.
+
+### Next audit actions
+
+1. Complete tree-level comparison for the remaining 32 multi-ref families.
+2. Review changed source files and tests by invariants, validation strictness, failure handling, and executable test coverage, not file size or branch suffix.
+3. Build a file-level merge map: keep / port / superseded / unresolved, with source branch and exact path for each item.
+4. Join all open and closed PRs, head/base dependencies, and commit ancestry before any retirement decision.
+5. Produce a proposed keeper branch and merge order per family. No automatic branch deletion or forced merge is authorized by this audit.
