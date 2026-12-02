@@ -5,6 +5,8 @@ on:
     branches: [workpass70-source]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/system/RuntimeCheckpointEnvelope.ts"
+      - "runtime/neuro-kurisu/src/organism/learning/P23CompoundRepairRevisionCoordinator.ts"
       - "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts"
       - "runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts"
       - "runtime/neuro-kurisu/tests/runtime-checkpoint-envelope-integration-20261129.mjs"
@@ -14,6 +16,8 @@ on:
     branches: [workpass70-source]
     paths:
       - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/system/RuntimeCheckpointEnvelope.ts"
+      - "runtime/neuro-kurisu/src/organism/learning/P23CompoundRepairRevisionCoordinator.ts"
       - "runtime/neuro-kurisu/src/organism/core/OrganismRuntime.ts"
       - "runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts"
       - "runtime/neuro-kurisu/tests/runtime-checkpoint-envelope-integration-20261129.mjs"
