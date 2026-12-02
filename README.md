@@ -2,6 +2,14 @@
 
 Основной репозиторий проекта NeuroCore. Репозиторий хранит release-процессы и отчёты; полное дерево исходников текущей рабочей базы доступно в ветке `workpass70-source`.
 
+## Текущий проход — 2 декабря 2026
+
+- **Интеграционный PR:** [#1252 — замкнутый контур единого мозга и персистентность](https://github.com/ailtron1ss-rgb/NK1/pull/1252)
+- **Трекер прогресса:** [docs/PROJECT_PROGRESS_TRACKER_2026-12-02_RU.md](docs/PROJECT_PROGRESS_TRACKER_2026-12-02_RU.md)
+- **Многопроходная программа:** [NK1_MULTI_PASS_CONVERGENCE_PROGRAM_2026-12-02_RU.md](https://github.com/ailtron1ss-rgb/NK1/blob/aspect/unified-brain-closed-loop-20261202/docs/NK1_MULTI_PASS_CONVERGENCE_PROGRAM_2026-12-02_RU.md)
+- **Аудит веток:** [BRANCH_CONVERGENCE_AUDIT_2026-12-02.md](https://github.com/ailtron1ss-rgb/NK1/blob/aspect/unified-brain-closed-loop-20261202/docs/BRANCH_CONVERGENCE_AUDIT_2026-12-02.md)
+- **Кратко:** интероцепция и гипоталамический аллостаз теперь модулируют нейромодуляцию в том же такте; `unifiedBrain`, `motorLearningLoop` и `hypothalamicHomeostasis` переживают рестарт `OrganismCore`. Взвешенная реализация ~86.5%, независимая проверенность ~63%, интегральная готовность ~74%. Сознание остаётся UNKNOWN/UNRESOLVED.
+
 ## Актуальная сборка
 
 - **Последний проверенный hotfix:** WorkPass70 Hotfix 1, 19 октября 2026.
