@@ -1,0 +1,43 @@
+name: NK1 unified brain substrate
+on:
+  pull_request:
+    branches: [workpass70-source]
+    paths:
+      - "runtime/neuro-kurisu/src/organism/brain/**"
+      - "runtime/neuro-kurisu/src/organism/core/CognitiveKernelCoordinator.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts"
+      - "runtime/neuro-kurisu/src/organism/system/ArtificialBrainAtlas.ts"
+      - "runtime/neuro-kurisu/tests/unified-brain-substrate.mjs"
+      - "runtime/neuro-kurisu/package.json"
+      - ".github/workflows/nk1-unified-brain-substrate.yml"
+  push:
+    branches: [workpass70-source]
+    paths:
+      - "runtime/neuro-kurisu/src/organism/brain/**"
+      - "runtime/neuro-kurisu/src/organism/core/CognitiveKernelCoordinator.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts"
+      - "runtime/neuro-kurisu/src/organism/system/ArtificialBrainAtlas.ts"
+      - "runtime/neuro-kurisu/tests/unified-brain-substrate.mjs"
+      - "runtime/neuro-kurisu/package.json"
+      - ".github/workflows/nk1-unified-brain-substrate.yml"
+permissions:
+  contents: read
+concurrency:
+  group: nk1-unified-brain-substrate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  unified-brain-substrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: runtime/neuro-kurisu/package-lock.json
+      - run: npm ci --prefix runtime/neuro-kurisu --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix runtime/neuro-kurisu run typecheck
+      - run: npm --prefix runtime/neuro-kurisu run test:unified-brain-substrate

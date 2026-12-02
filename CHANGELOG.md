@@ -1,3 +1,12 @@
+## [NK1][Brain] Close the interoceptive–neuromodulatory loop and persist the unified brain (2026-12-02)
+
+- Integrate the donor nucleus/projection brain substrate (PR #1247): neuromodulator projection graph, thalamic nuclei/TRN router, hypothalamic nuclei + autonomic effectors, basal-ganglia D1/D2/STN dynamics, interoceptive efferent loop, cortical area graph, and the composing `UnifiedBrainSystem`.
+- Run hypothalamic and interoceptive layers before neuromodulation so allostatic load and autonomic tone modulate noradrenaline, serotonin, dopamine and acetylcholine on the same tick; expose `allostaticNeuromodulation01` and the `allostatic-neuromodulation` reason marker.
+- Fix two real continuity losses: `StateMigrations` now carries `motorLearningLoop` and `hypothalamicHomeostasis`; `OrganismCore` also persists and restores `unifiedBrain` through the canonical cognitive-kernel checkpoint.
+- Add behavioral regressions for closed-loop causality, parasympathetic recovery and a real `OrganismCore` + `MemoryStateStore` restart round-trip. Removing the two migration fields makes the regression fail, so the test rejects the old behavior.
+- Add `tools/branch-convergence-audit.mjs` with a unit test and a live snapshot of 272 open PRs (217 draft, 127 stacked, 206 stale, 4 duplicate clusters). The audit is read-only and does not authorize merges or deletions.
+- Scope: IMPLEMENTED + TESTED on synthetic regressions and semantic `tsc`; no claim of consciousness, device E2E, independent memory uplift or release parity.
+
 ## [NK1][Shutdown] Bound the HTTP drain and run durability on fatal errors (2026-11-30)
 
 - Replace the unbounded `server.close()` wait with a bounded drain: idle keep-alive sockets are swept while in-flight requests finish, and anything still open is destroyed after the grace window. A connected client can no longer turn a completed durable shutdown into a timeout exit code.
