@@ -53,6 +53,17 @@ assert.ok(retained.some(row => row.id === 'scale-10k-00000'),
 assert.ok(memory.retrievalDiagnostics().candidateCount <= 192,
   'retrieval candidate expansion must remain bounded at 10k canonical memories');
 
+const preview = memory.previewRetrieveWithDiagnostics('legacy archive KX-0000', 4);
+assert.equal(preview.diagnostics.totalItems, CAPACITY,
+  'diagnostic previews must preserve the configured 10k canonical corpus');
+assert.ok(preview.items.some(row => row.id === 'scale-10k-00000'),
+  'diagnostic previews must retain recall of the oldest canonical record');
+const rankedPreview = memory.previewRetrieveWithRankedChannels('legacy archive KX-0000', 4);
+assert.equal(rankedPreview.diagnostics.totalItems, CAPACITY,
+  'ranked-channel previews must preserve the configured 10k canonical corpus');
+assert.ok(rankedPreview.itemIds.includes('scale-10k-00000'),
+  'ranked-channel previews must retain recall of the oldest canonical record');
+
 const broadLatencies = [];
 for (let sample = 0; sample < 12; sample += 1) {
   const started = performance.now();
