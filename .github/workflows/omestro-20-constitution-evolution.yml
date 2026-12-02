@@ -15,6 +15,7 @@ on:
       - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
       - "runtime/neuro-kurisu/src/server/server.mjs"
       - "runtime/neuro-kurisu/tests/constitution-evolution-*.mjs"
+      - "runtime/neuro-kurisu/tests/persistence-batch-boundary.mjs"
       - "runtime/neuro-kurisu/tests/p69-p73-giant.mjs"
       - "runtime/neuro-kurisu/docs/OMESTRO_20_CONSTITUTION_EVOLUTION.md"
       - "app/src/neuro-kurisu/api.ts"
@@ -37,6 +38,7 @@ on:
       - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
       - "runtime/neuro-kurisu/src/server/server.mjs"
       - "runtime/neuro-kurisu/tests/constitution-evolution-*.mjs"
+      - "runtime/neuro-kurisu/tests/persistence-batch-boundary.mjs"
       - "runtime/neuro-kurisu/tests/p69-p73-giant.mjs"
       - "runtime/neuro-kurisu/docs/OMESTRO_20_CONSTITUTION_EVOLUTION.md"
       - "app/src/neuro-kurisu/api.ts"
@@ -83,6 +85,8 @@ jobs:
         run: node --experimental-strip-types runtime/neuro-kurisu/tests/constitution-evolution-review-authority.mjs
       - name: End-to-end server API, ActionGateway ratification and rollback
         run: node --experimental-strip-types runtime/neuro-kurisu/tests/constitution-evolution-server.mjs
+      - name: External durable operations wait for cognitive batch boundary
+        run: node --experimental-strip-types runtime/neuro-kurisu/tests/persistence-batch-boundary.mjs
       - name: Governance snapshot, restore and fail-closed integration
         run: node --experimental-strip-types runtime/neuro-kurisu/tests/constitution-evolution-runtime-integration.mjs
       - name: Existing P69-P73 runtime persistence regression
