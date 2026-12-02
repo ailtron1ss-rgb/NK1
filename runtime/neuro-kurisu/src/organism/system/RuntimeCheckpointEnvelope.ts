@@ -189,20 +189,19 @@ function validOwnerSnapshot(name:RuntimeCheckpointOwnerName,value:unknown,worldT
   }
   if(name==='synapticMatrix'){
     const adapters=ownData(value,'adapters'),decisions=ownData(value,'decisions'),metrics=ownData(value,'metrics');
-    return ownData(value,'version')===1&&Array.isArray(adapters)&&adapters.length<=64&&
-      Array.isArray(decisions)&&decisions.length<=512&&isPlainRecord(metrics)&&
+    return ownData(value,'version')===1&&Array.isArray(adapters)&&adapters.length<=32&&
+      Array.isArray(decisions)&&decisions.length<=128&&isPlainRecord(metrics)&&
       ['routeDecisions','adapterSelections','baseFallbacks','canonicalRegistryFallbacks','adapterFailures']
         .every(key=>safeCounter(ownData(metrics,key)));
   }
   return false;
 }
 function ownerTickAheadOfCore(name:RuntimeCheckpointOwnerName,value:unknown,coreTick:number):boolean {
-  if(!isPlainRecord(value))return false;
-  let tick:unknown;
-  if(name==='world'){const snap=ownData(value,'snapshot');tick=isPlainRecord(snap)?ownData(snap,'tick'):undefined;}
-  else if(name==='riskAwareRecovery')tick=ownData(value,'tick');
-  else if(name==='cognitiveSpine')tick=ownData(value,'lastTick');
-  else if(name==='cognitiveHealth')tick=ownData(value,'tick');
+  // Only World.tick and Core.tick share the same logical clock. Other owners
+  // have independent revision/cadence counters and are fenced by this manifest.
+  if(name!=='world'||!isPlainRecord(value))return false;
+  const snapshot=ownData(value,'snapshot');
+  const tick=isPlainRecord(snapshot)?ownData(snapshot,'tick'):undefined;
   return safeCounter(tick)&&tick>coreTick;
 }
 export function createRuntimeCheckpointEnvelope(input:RuntimeCheckpointEnvelopeInput):RuntimeCheckpointEnvelope {
