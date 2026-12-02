@@ -1302,6 +1302,10 @@ export class OrganismCore {
     /** Runtime supplies snapshots without introducing a Core -> Runtime dependency. */
     private runtimeCheckpointSnapshotProvider: (() => Promise<RuntimeCheckpointOwnerSnapshots>) | null = null;
     private ready = false;
+    /** Mutual exclusion between background cognitive batches and external durable governance writes. */
+    private readonly persistenceBoundaryWaiters = new Set<() => void>();
+    private persistenceBoundaryExclusive = false;
+    private persistenceBoundaryExclusiveWaiters = 0;
     /** Serializes Negative Space mutations across durable checkpoints and rollback. */
     private negativeSpaceMutationTail: Promise<void> = Promise.resolve();
     constructor(store: JsonStateStore<PersistedOrganism>, config: OrganismConfig = {}) {
@@ -1943,7 +1947,36 @@ export class OrganismCore {
         this.persistence.capabilityRefreshedAt = Date.now();
         await this.checkpoint(true);
     }
+    private notifyPersistenceBoundaryWaiters(): void {
+        const waiters = [...this.persistenceBoundaryWaiters];
+        this.persistenceBoundaryWaiters.clear();
+        for (const resolve of waiters) resolve();
+    }
+    private async withExternalPersistenceBoundary<T>(operation: () => Promise<T>): Promise<T> {
+        this.persistenceBoundaryExclusiveWaiters += 1;
+        try {
+            // External writes wait for the in-flight batch to commit. While one is queued,
+            // a new batch cannot overtake it and repeatedly starve durable governance writes.
+            while (this.persistence.persistenceDepth > 0 || this.persistenceBoundaryExclusive) {
+                await new Promise<void>(resolve => this.persistenceBoundaryWaiters.add(resolve));
+            }
+            this.persistenceBoundaryExclusive = true;
+        }
+        finally {
+            this.persistenceBoundaryExclusiveWaiters -= 1;
+        }
+        try {
+            return await operation();
+        }
+        finally {
+            this.persistenceBoundaryExclusive = false;
+            this.notifyPersistenceBoundaryWaiters();
+        }
+    }
     async beginBatch(): Promise<void> {
+        while (this.persistenceBoundaryExclusive || this.persistenceBoundaryExclusiveWaiters > 0) {
+            await new Promise<void>(resolve => this.persistenceBoundaryWaiters.add(resolve));
+        }
         if (this.persistence.persistenceDepth === 0)
             this.persistence.persistenceBatchMarked = false;
         this.persistence.persistenceDepth += 1;
@@ -1969,19 +2002,24 @@ export class OrganismCore {
         if (this.persistence.persistenceDepth === 0)
             return;
         this.persistence.persistenceDepth -= 1;
-        if (this.persistence.persistenceDepth === 0 && this.persistence.persistenceDirty) {
-            if (this.shouldCheckpoint(false) || this.persistence.dirtyCycles >= this.effectiveCheckpointDirtyCycles()) {
-                // A batch boundary is a durability opportunity, not automatically a full-projection demand.
-                // Let the persistence governor decide the projection depth; explicit flush/emergency paths
-                // still call checkpoint(true) and therefore remain fully durable.
-                await this.checkpoint(false);
+        if (this.persistence.persistenceDepth === 0) {
+            try {
+                if (this.persistence.persistenceDirty) {
+                    if (this.shouldCheckpoint(false) || this.persistence.dirtyCycles >= this.effectiveCheckpointDirtyCycles()) {
+                        // A batch boundary is a durability opportunity, not automatically a full-projection demand.
+                        // Let the persistence governor decide the projection depth; explicit flush/emergency paths
+                        // still call checkpoint(true) and therefore remain fully durable.
+                        await this.checkpoint(false);
+                    }
+                }
             }
-            else {
-                this.persistence.persistenceBatchMarked = false;
+            finally {
+                if (this.persistence.persistenceDepth === 0) {
+                    this.persistence.persistenceBatchMarked = false;
+                    this.notifyPersistenceBoundaryWaiters();
+                }
             }
         }
-        if (this.persistence.persistenceDepth === 0)
-            this.persistence.persistenceBatchMarked = false;
     }
     private ingestCompatibilityMemory(row: import('../memory/MultiTimescaleMemory.ts').MemoryRecord | null | undefined) {
         if (!row)
@@ -13089,12 +13127,14 @@ export class OrganismCore {
         return this.cognitiveRuntime.actionGateway.requestToolApproval(toolId,input,reason,options,operation);
     }
     async resolveActionToolApproval(requestId:string, approved:boolean) {
-        const result=await this.cognitiveRuntime.actionGateway.resolveToolApproval(requestId,approved,'owner');
-        if(result.ok && result.request) {
-            this.p34RecordConsent({ action:`tool:${result.request.toolId}`, risk01:.9, actor:'creator', decision:approved?'approved':'declined', reason:`one-shot tool approval ${result.request.id}`, referenceId:result.request.id });
-            await this.checkpoint(true);
-        }
-        return result;
+        return this.withExternalPersistenceBoundary(async () => {
+            const result=await this.cognitiveRuntime.actionGateway.resolveToolApproval(requestId,approved,'owner');
+            if(result.ok && result.request) {
+                this.p34RecordConsent({ action:`tool:${result.request.toolId}`, risk01:.9, actor:'creator', decision:approved?'approved':'declined', reason:`one-shot tool approval ${result.request.id}`, referenceId:result.request.id });
+                await this.checkpoint(true);
+            }
+            return result;
+        });
     }
     async consumeDirectActionApproval(toolId:string,input:Record<string,unknown>,approvalId:string|undefined,options:import('../system/ActionGateway.ts').ActionGatewayExecutionOptions={}) {
         return this.cognitiveRuntime.actionGateway.consumeDirectActionApproval(toolId,input,approvalId,options,'direct');
@@ -13129,39 +13169,53 @@ export class OrganismCore {
         await this.checkpoint(true);
     }
     async constitutionEvolutionPropose(input:import('../cognition/evolution/ConstitutionEvolutionEngine.ts').ConstitutionProposalInput) {
-        const proposal=this.governanceSubsystem.constitutionEvolution.propose(input);
-        await this.persistConstitutionEvolution();
-        return proposal;
+        return this.withExternalPersistenceBoundary(async () => {
+            const proposal=this.governanceSubsystem.constitutionEvolution.propose(input);
+            await this.persistConstitutionEvolution();
+            return proposal;
+        });
     }
     async constitutionEvolutionReview(id:string,artifact:unknown) {
-        const proposal=this.governanceSubsystem.constitutionEvolution.review(id,artifact);
-        await this.persistConstitutionEvolution();
-        return proposal;
+        return this.withExternalPersistenceBoundary(async () => {
+            const proposal=this.governanceSubsystem.constitutionEvolution.review(id,artifact);
+            await this.persistConstitutionEvolution();
+            return proposal;
+        });
     }
     async constitutionEvolutionRequestRatification(id:string) {
-        const request=await this.governanceSubsystem.constitutionEvolution.requestRatification(id,this.constitutionApprovalGateway());
-        await this.persistConstitutionEvolution();
-        return request;
+        return this.withExternalPersistenceBoundary(async () => {
+            const request=await this.governanceSubsystem.constitutionEvolution.requestRatification(id,this.constitutionApprovalGateway());
+            await this.persistConstitutionEvolution();
+            return request;
+        });
     }
     async constitutionEvolutionRatify(id:string,approvalId:string) {
-        const proposal=await this.governanceSubsystem.constitutionEvolution.ratify(id,{approvalId},this.constitutionApprovalGateway());
-        await this.persistConstitutionEvolution();
-        return proposal;
+        return this.withExternalPersistenceBoundary(async () => {
+            const proposal=await this.governanceSubsystem.constitutionEvolution.ratify(id,{approvalId},this.constitutionApprovalGateway());
+            await this.persistConstitutionEvolution();
+            return proposal;
+        });
     }
     async constitutionEvolutionActivate(id:string) {
-        const revision=this.governanceSubsystem.constitutionEvolution.activate(id);
-        await this.persistConstitutionEvolution();
-        return revision;
+        return this.withExternalPersistenceBoundary(async () => {
+            const revision=this.governanceSubsystem.constitutionEvolution.activate(id);
+            await this.persistConstitutionEvolution();
+            return revision;
+        });
     }
     async constitutionEvolutionRequestRollback(targetVersion:string,reason:string) {
-        const request=await this.governanceSubsystem.constitutionEvolution.requestRollbackApproval(targetVersion,reason,this.constitutionApprovalGateway());
-        await this.persistConstitutionEvolution();
-        return request;
+        return this.withExternalPersistenceBoundary(async () => {
+            const request=await this.governanceSubsystem.constitutionEvolution.requestRollbackApproval(targetVersion,reason,this.constitutionApprovalGateway());
+            await this.persistConstitutionEvolution();
+            return request;
+        });
     }
     async constitutionEvolutionRollback(targetVersion:string,reason:string,approvalId:string) {
-        const revision=await this.governanceSubsystem.constitutionEvolution.rollbackWithApproval({targetVersion,reason,approvalId},this.constitutionApprovalGateway());
-        await this.persistConstitutionEvolution();
-        return revision;
+        return this.withExternalPersistenceBoundary(async () => {
+            const revision=await this.governanceSubsystem.constitutionEvolution.rollbackWithApproval({targetVersion,reason,approvalId},this.constitutionApprovalGateway());
+            await this.persistConstitutionEvolution();
+            return revision;
+        });
     }
     activeProjectSnapshot() { return this.agencySubsystem.selfProjects.activeProject(); }
     autonomousProjectLifeSnapshot() { const s = this.agencySubsystem.selfProjects.snapshot(); const project = this.agencySubsystem.selfProjects.activeProject(); return { project, projects: s.projects, completedProjects: s.completedProjects, abandonedProjects: s.abandonedProjects, projectEvents: s.projectEvents, ownProjectContinuity: s.ownProjectContinuity, authorshipScore: s.authorshipScore, executor: this.agencySubsystem.projectExecutor.planHealth(), linkedGoal: project?.linkedGoalId ? this.persisted.goals.find(g => g.id === project.linkedGoalId) ?? null : null }; }
