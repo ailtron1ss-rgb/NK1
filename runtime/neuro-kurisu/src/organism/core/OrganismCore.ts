@@ -750,6 +750,7 @@ export interface OrganismSystemState {
     motorLearningLoop?: ReturnType<import('../system/CerebellarBasalGangliaMotorLoop.ts').CerebellarBasalGangliaMotorLoop['snapshot']>;
     brainstemArousalSleep?: ReturnType<import('../system/BrainstemArousalSleepScheduler.ts').BrainstemArousalSleepScheduler['snapshot']>;
     hypothalamicHomeostasis?: ReturnType<import('../system/HypothalamicHomeostasisController.ts').HypothalamicHomeostasisController['snapshot']>;
+    unifiedBrain?: ReturnType<import('../brain/UnifiedBrainSystem.ts').UnifiedBrainSystem['snapshot']>;
     interoceptiveState?: ReturnType<import('../system/InteroceptiveStateEstimator.ts').InteroceptiveStateEstimator['snapshot']>;
     autonomousPersonhood?: ReturnType<import('../system/AutonomousPersonhoodKernel.ts').AutonomousPersonhoodKernel['snapshot']>;
     b306AutonomousInitiativeVerification?: ReturnType<import('../system/B306AutonomousInitiativeVerificationLedger.ts').B306AutonomousInitiativeVerificationLedger['snapshot']>;
@@ -1793,7 +1794,7 @@ export class OrganismCore {
         this.organismSystems.governance.causalDomainClosureLedger.restore(this.persisted.system.causalDomainClosureLedger);
         this.organismSystems.memory.memoryWorldCausalBridge.restore(this.persisted.system.memoryWorldCausalBridge);
         this.organismSystems.world.worldAgencyLearningCausalBridge.restore(this.persisted.system.worldAgencyLearningCausalBridge);
-        this.cognitiveRuntime.cognitiveKernelCoordinator.restore({ thalamus: this.persisted.system.thalamocorticalGate, basalGanglia: this.persisted.system.basalGangliaSelection, cerebellar: this.persisted.system.cerebellarPredictiveControl, computeGovernor: this.persisted.system.adaptiveComputeGovernor, corticalHierarchy: this.persisted.system.corticalHierarchy, motorLoop: this.persisted.system.motorLearningLoop, brainstem: this.persisted.system.brainstemArousalSleep, homeostasis: this.persisted.system.hypothalamicHomeostasis });
+        this.cognitiveRuntime.cognitiveKernelCoordinator.restore({ thalamus: this.persisted.system.thalamocorticalGate, basalGanglia: this.persisted.system.basalGangliaSelection, cerebellar: this.persisted.system.cerebellarPredictiveControl, computeGovernor: this.persisted.system.adaptiveComputeGovernor, corticalHierarchy: this.persisted.system.corticalHierarchy, motorLoop: this.persisted.system.motorLearningLoop, brainstem: this.persisted.system.brainstemArousalSleep, homeostasis: this.persisted.system.hypothalamicHomeostasis, unifiedBrain: this.persisted.system.unifiedBrain });
         this.organismSystems.embodiment.interoceptiveStateEstimator.restore(this.persisted.system.interoceptiveState);
         this.organismSystems.self.autonomousPersonhood.restore(this.persisted.system.autonomousPersonhood);
         this.organismSystems.agency.b306AutonomousInitiativeVerification.restore(this.persisted.system.b306AutonomousInitiativeVerification);
@@ -9157,6 +9158,7 @@ export class OrganismCore {
         this.persisted.system.motorLearningLoop = cognitiveKernelSnapshot.motorLoop;
         this.persisted.system.brainstemArousalSleep = cognitiveKernelSnapshot.brainstem;
         this.persisted.system.hypothalamicHomeostasis = cognitiveKernelSnapshot.homeostasis;
+        this.persisted.system.unifiedBrain = cognitiveKernelSnapshot.unifiedBrain;
         const r23EvidenceRows = [
             { operation: 'goal-ecology', ok: Number.isFinite(p68Goals.goalPressure01 ?? 0), detail: 'goal ecology produced finite pressure' },
             { operation: 'autonomous-learning-memory', ok: Boolean(learningMemoryFrame), detail: 'learning memory frame emitted' },
@@ -11250,6 +11252,7 @@ export class OrganismCore {
             this.persisted.system.motorLearningLoop = this.cognitiveRuntime.cognitiveKernelCoordinator.snapshot().motorLoop;
             this.persisted.system.brainstemArousalSleep = this.cognitiveRuntime.cognitiveKernelCoordinator.snapshot().brainstem;
             this.persisted.system.hypothalamicHomeostasis = this.cognitiveRuntime.cognitiveKernelCoordinator.snapshot().homeostasis;
+            this.persisted.system.unifiedBrain = this.cognitiveRuntime.cognitiveKernelCoordinator.snapshot().unifiedBrain;
             const unifiedSignal = this.developmentalNeural.unifiedLearning.ingest(trace, state, causalRecord, causalPacket);
             this.developmentalNeural.unifiedLearning.advanceLearningLoop('memory', { learningDelta01: clamp(causalRecord?.causalStrength01 ?? causalPacket.learningOpportunity01), transferDelta01: unifiedSignal.transferPotential01, at: state.at });
             this.developmentalNeural.unifiedLearning.advanceLearningLoop('replay', { learningDelta01: clamp(unifiedSignal.learningOpportunity01), transferDelta01: unifiedSignal.transferPotential01, at: state.at });
@@ -11714,6 +11717,7 @@ export class OrganismCore {
         this.persisted.system.motorLearningLoop = this.cognitiveRuntime.cognitiveKernelCoordinator.snapshot().motorLoop;
         this.persisted.system.brainstemArousalSleep = this.cognitiveRuntime.cognitiveKernelCoordinator.snapshot().brainstem;
         this.persisted.system.hypothalamicHomeostasis = this.cognitiveRuntime.cognitiveKernelCoordinator.snapshot().homeostasis;
+        this.persisted.system.unifiedBrain = this.cognitiveRuntime.cognitiveKernelCoordinator.snapshot().unifiedBrain;
         const closureRecord = this.organismSystems.governance.cognitiveDomainClosure.end({
             domains: this.domainClosureMarkSet(),
             links: {

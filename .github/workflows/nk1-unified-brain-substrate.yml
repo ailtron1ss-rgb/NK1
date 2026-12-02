@@ -5,6 +5,8 @@ on:
     paths:
       - "runtime/neuro-kurisu/src/organism/brain/**"
       - "runtime/neuro-kurisu/src/organism/core/CognitiveKernelCoordinator.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts"
       - "runtime/neuro-kurisu/src/organism/system/ArtificialBrainAtlas.ts"
       - "runtime/neuro-kurisu/tests/unified-brain-substrate.mjs"
       - "runtime/neuro-kurisu/package.json"
@@ -14,6 +16,8 @@ on:
     paths:
       - "runtime/neuro-kurisu/src/organism/brain/**"
       - "runtime/neuro-kurisu/src/organism/core/CognitiveKernelCoordinator.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/persistence/StateMigrations.ts"
       - "runtime/neuro-kurisu/src/organism/system/ArtificialBrainAtlas.ts"
       - "runtime/neuro-kurisu/tests/unified-brain-substrate.mjs"
       - "runtime/neuro-kurisu/package.json"

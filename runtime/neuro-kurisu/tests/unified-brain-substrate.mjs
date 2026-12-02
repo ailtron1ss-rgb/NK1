@@ -11,6 +11,8 @@ import { ArtificialBrainAtlas } from '../src/organism/system/ArtificialBrainAtla
 import { CognitiveKernelCoordinator } from '../src/organism/core/CognitiveKernelCoordinator.ts';
 import { P61IntegratedMindKernel } from '../src/organism/cognition/P61IntegratedMindKernel.ts';
 import { P64IntegratedOrganismDynamics } from '../src/organism/cognition/P64IntegratedOrganismDynamics.ts';
+import { OrganismCore } from '../src/organism/core/OrganismCore.ts';
+import { MemoryStateStore } from '../src/organism/persistence/MemoryStateStore.ts';
 
 const within01 = (x) => assert.ok(Number.isFinite(x) && x >= 0 && x <= 1, `expected [0,1], got ${x}`);
 
@@ -184,4 +186,96 @@ const within01 = (x) => assert.ok(Number.isFinite(x) && x >= 0 && x <= 1, `expec
   assert.equal(restored.snapshot().unifiedBrain.ticks, snap.unifiedBrain.ticks, 'coordinator restore must preserve unified brain ticks');
 }
 
-console.log(JSON.stringify({ pass: 'UNIFIED_BRAIN_SUBSTRATE', verified: true, invalidTickGuard: true, dtBounds: true }, null, 2));
+// 10. Closed loop: interoceptive/allostatic state modulates ascending
+// neuromodulation on the same tick, and recovery reverses it.
+{
+  const calmBrain = new UnifiedBrainSystem();
+  const stressBrain = new UnifiedBrainSystem();
+  const shared = {
+    dtMs: 100,
+    streams: { visual: 0.5, auditory: 0.4, somatosensory: 0.4, attention: 0.4, executive: 0.4, limbic: 0.2 },
+    candidates: [{ action: 'explore', score: 0.6 }, { action: 'rest', score: 0.3 }],
+  };
+  const calmInput = {
+    ...shared,
+    bodyEnergy01: 0.95,
+    thermal01: 0.05,
+    conflict01: 0.05,
+    uncertainty01: 0.05,
+    interoceptivePredictionError01: 0.05,
+    interoceptiveSalience01: 0.1,
+    allostaticLoad01: 0.05,
+  };
+  const stressInput = {
+    ...shared,
+    bodyEnergy01: 0.25,
+    thermal01: 0.85,
+    conflict01: 0.9,
+    uncertainty01: 0.8,
+    interoceptivePredictionError01: 0.9,
+    interoceptiveSalience01: 0.9,
+    allostaticLoad01: 0.9,
+  };
+  let calm;
+  let stress;
+  for (let i = 0; i < 8; i += 1) {
+    calm = calmBrain.tick({ ...calmInput, tick: i + 1 });
+    stress = stressBrain.tick({ ...stressInput, tick: i + 1 });
+  }
+  assert.ok(
+    stress.neuromodulation.channels.norepinephrine.tonic01 > calm.neuromodulation.channels.norepinephrine.tonic01 + 0.01,
+    'allostatic stress must raise noradrenergic tone',
+  );
+  assert.ok(
+    stress.neuromodulation.channels.serotonin.tonic01 < calm.neuromodulation.channels.serotonin.tonic01 - 0.005,
+    'allostatic stress must suppress serotonergic tone',
+  );
+  assert.ok(
+    stress.neuromodulation.targetGain.thalamus > calm.neuromodulation.targetGain.thalamus,
+    'interoceptive feedback must reach the thalamic gain target',
+  );
+  assert.ok(stress.coupling.allostaticNeuromodulation01 > calm.coupling.allostaticNeuromodulation01);
+  assert.ok(stress.reason.includes('allostatic-neuromodulation'));
+
+  const recovered = stressBrain.tick({ ...calmInput, tick: 20 });
+  assert.ok(
+    recovered.neuromodulation.channels.norepinephrine.tonic01 < stress.neuromodulation.channels.norepinephrine.tonic01,
+    'parasympathetic recovery must lower noradrenergic tone',
+  );
+}
+
+// 11. The unified brain, hypothalamic homeostasis and motor-learning loop
+// survive an OrganismCore restart through the canonical persisted state.
+{
+  const store = new MemoryStateStore();
+  const options = {
+    enableLanguage: false,
+    checkpointMinIntervalMs: 0,
+    checkpointMaxDirtyCycles: 1,
+    cycleResultMode: 'operational',
+    performanceProfile: 'mobile',
+  };
+  const core = new OrganismCore(store, options);
+  await core.init();
+  for (let i = 0; i < 4; i += 1) {
+    await core.observe({
+      text: `unified brain persistence ${i}`,
+      worldContext: { location: 'lab', facts: ['neuromodulation', 'interoception'], objects: [] },
+      novelty: 0.72,
+    });
+  }
+  const before = core.cognitiveKernelSnapshot();
+  assert.ok(before.unifiedBrain?.ticks > 0, 'core must persist unified brain ticks');
+  assert.ok(before.homeostasis?.ticks > 0, 'core must persist hypothalamic homeostasis');
+  assert.ok(before.motorLoop?.cycles > 0, 'core must persist the motor-learning loop');
+
+  const restoredCore = new OrganismCore(store, options);
+  await restoredCore.init();
+  const after = restoredCore.cognitiveKernelSnapshot();
+  assert.equal(after.unifiedBrain?.ticks, before.unifiedBrain?.ticks, 'unified brain ticks must survive restart');
+  assert.deepEqual(after.unifiedBrain?.neuromodulation.channels, before.unifiedBrain?.neuromodulation.channels);
+  assert.equal(after.homeostasis?.ticks, before.homeostasis?.ticks, 'hypothalamic homeostasis must survive restart');
+  assert.equal(after.motorLoop?.cycles, before.motorLoop?.cycles, 'motor-learning loop must survive restart');
+}
+
+console.log(JSON.stringify({ pass: 'UNIFIED_BRAIN_SUBSTRATE', verified: true, invalidTickGuard: true, dtBounds: true, closedLoop: true, persistence: true }, null, 2));
