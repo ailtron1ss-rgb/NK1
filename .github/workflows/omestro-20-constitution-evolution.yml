@@ -5,6 +5,7 @@ on:
     branches:
       - aspect/omestro-20-constitution-evolution-20261117
       - workpass70-source
+      - fix/constitution-ratification-persistence-boundary-20261202
     paths:
       - "runtime/neuro-kurisu/src/organism/cognition/evolution/ConstitutionEvolutionEngine.ts"
       - "runtime/neuro-kurisu/src/organism/cognition/evolution/ConstitutionReviewAuthority.ts"
