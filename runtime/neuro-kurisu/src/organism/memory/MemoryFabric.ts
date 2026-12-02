@@ -551,7 +551,7 @@ export class MemoryFabric {
     // Bounded workload estimate: corpus scan fraction, index-backfill batch fraction,
     // or provider latency relative to timeout, whichever best reflects this attempt.
     const semanticCost01=Math.max(
-      outcome.result.semantic.corpusItems/1600,
+      outcome.result.semantic.corpusItems/this.memoryOS.capacityLimit(),
       outcome.result.semantic.newlyIndexed/12,
       outcome.result.semantic.lastLatencyMs/Math.max(1,providerTimeout),
     );
@@ -613,7 +613,9 @@ export class MemoryFabric {
     const beforeCanonicalIds=new Set(this.memoryOS.canonicalIdsSnapshot());
     const before=this.memoryOS.size();
     this.memoryOS.maintain({pressure01:options.pressure01,maxItems:options.maxItems});
-    const byteBudget=Math.max(262144,Math.min(1048576,Math.floor(options.byteBudget??Math.max(262144,Math.min(1048576,Math.floor((options.maxItems??768)*720))))));
+    const configuredBudget=Number(this.memoryOS.budgetDiagnostics().byteBudget);
+    const requestedBudget=Number(options.byteBudget??configuredBudget??524288);
+    const byteBudget=Math.max(16384,Math.min(256*1024*1024,Math.floor(Number.isFinite(requestedBudget)?requestedBudget:524288)));
     const byteBudgetResult=this.memoryOS.enforceByteBudget({maxBytes:byteBudget,tick,protectedIds:options.protectedIds,reason:'memory-fabric-byte-budget',...(options.valueAdjustment?{valueAdjustment:options.valueAdjustment}:{})});
     const afterCanonicalIds=new Set(this.memoryOS.canonicalIdsSnapshot());
     const reconciledIds=new Set(this.reconcileMemoryRemovalReceipts());

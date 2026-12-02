@@ -201,7 +201,7 @@ function charTrigrams(token:string):Set<string>{
  const cached=characterGramCache.get(key);if(cached)return cached;
  const chars=[...key];const grams=new Set<string>();
  if(chars.length>=3){const padded=['^',...chars,'$'];for(let i=0;i+2<padded.length;i++)grams.add(padded.slice(i,i+3).join(''));}
- // Shared n-gram cache is deliberately small: the 1600-item memory cap can
+ // Shared n-gram cache is deliberately small: even the 10k canonical profile can
  // still produce a large vocabulary on long technical notes or source code.
  if(characterGramCache.size>=4096){const oldest=characterGramCache.keys().next().value as string|undefined;if(oldest)characterGramCache.delete(oldest);}
  characterGramCache.set(key,grams);return grams;
@@ -514,7 +514,7 @@ function normalizeMemoryRestoreIntegrityFindings(value:unknown):MemoryRestoreInt
   if(row?.code==='duplicate-memory-id-dropped'&&typeof row.memoryId==='string'&&row.memoryId.trim()&&Number.isSafeInteger(row.duplicateCount)&&row.duplicateCount>=2)
    return [{code:'duplicate-memory-id-dropped' as const,memoryId:row.memoryId.slice(0,180),duplicateCount:row.duplicateCount}];
   if(row?.code==='blank-memory-id-dropped'&&Number.isSafeInteger(row.count)&&row.count>=1)
-   return [{code:'blank-memory-id-dropped' as const,count:Math.min(1600,row.count)}];
+   return [{code:'blank-memory-id-dropped' as const,count:Math.min(MEMORY_OS2_MAX_ITEM_CAP,row.count)}];
   return [];
  });
 }
@@ -597,7 +597,12 @@ function normalizeMemoryRevisionGraph(items:MemoryItem2[],onDuplicate?:(id:strin
 }
 type MemoryEstimateShape=Pick<MemoryItem2,'content'|'tags'|'context'|'semanticLinks'|'temporalLinks'|'causalLinks'|'contradictionLinks'|'evidenceSources'|'evidenceLineageKeys'|'revisionIntegrityIssues'> & Partial<Pick<MemoryItem2,'revisionHistory'|'bitemporalHistory'|'recordedFromAt'|'recordedUntilAt'|'freshnessUntilAt'|'temporalKind'|'freshnessHalfLifeMs'>>;
 const estimateMemoryBytes=(m:MemoryEstimateShape)=>Math.max(96,new TextEncoder().encode(JSON.stringify({content:m.content,tags:(m.tags?.length?m.tags:undefined),context:m.context,s:m.semanticLinks,t:m.temporalLinks,c:m.causalLinks,k:m.contradictionLinks,e:m.evidenceSources,ek:m.evidenceLineageKeys,ri:(m.revisionIntegrityIssues?.length?m.revisionIntegrityIssues:undefined),r:normalizeRevisionHistory(m.revisionHistory),bh:m.bitemporalHistory,rf:m.recordedFromAt,ru:m.recordedUntilAt,fu:m.freshnessUntilAt,fh:m.freshnessHalfLifeMs,tk:m.temporalKind})).byteLength);
-const MEMORY_OS2_ITEM_CAP=1600;
+const MEMORY_OS2_DEFAULT_ITEM_CAP=1600;
+const MEMORY_OS2_MAX_ITEM_CAP=10_000;
+const MEMORY_OS2_EMBEDDING_CACHE_CAP=1600;
+const MEMORY_OS2_DEFAULT_BYTE_BUDGET=524_288;
+const MEMORY_OS2_MIN_BYTE_BUDGET=16_384;
+const MEMORY_OS2_MAX_BYTE_BUDGET=256*1024*1024;
 const MEMORY_OS2_RESTORE_SCAN_LIMIT=100_000;
 export class MemoryCapacityExhaustedError extends Error {
  constructor(required:number,available:number){super('Memory capacity exhausted: '+required+' eligible eviction(s) required, only '+available+' available.');this.name='MemoryCapacityExhaustedError';}
@@ -621,6 +626,9 @@ export interface SemanticIndexMaintenanceResult {
 }
 export class MemoryOS2{
  private state=defaultMemoryOS2();
+ private readonly maxItems:number;
+ /** Explicit Runtime byte-budget override; null preserves the budget saved in the canonical snapshot. */
+ private readonly byteBudgetOverride:number|null;
  private lastRestoreDiagnosticsData:MemoryRestoreDiagnostics={sourceRows:0,acceptedRows:0,duplicateIdsResolved:0,invalidRowsDropped:0,truncatedRows:0,capacityOverrunRows:0,danglingLinksPruned:0,identityConflictsQuarantined:0,contentHashMismatchesRepaired:0,missingContentHashesRebuilt:0,invalidVectorsDiscarded:0,invalidExpiriesClosed:0,factsDowngraded:0};
  private readonly exactIndex=new Map<string,string>();
  private readonly itemIndex=new Map<string,MemoryItem2>();
@@ -662,7 +670,19 @@ export class MemoryOS2{
  private readonly metadataRecallEnabled:boolean;
  private readonly adaptivePolicy=new AdaptiveMemoryPolicy();
  private activePolicy:MemoryPolicyName='balanced';
- constructor(options:{signalFusionProfile?:MemoryFusionProfile;embeddingProvider?:TextEmbeddingProvider|null;metadataRecallEnabled?:boolean}={}){ this.signalFusionProfile=options.signalFusionProfile??'balanced'; this.signalFusion=new MemorySignalFusion(this.signalFusionProfile); this.embeddingProvider=options.embeddingProvider===null?undefined:(options.embeddingProvider??LocalEmbeddingProvider.fromEnvironment()); this.metadataRecallEnabled=options.metadataRecallEnabled===true; }
+ constructor(options:{signalFusionProfile?:MemoryFusionProfile;embeddingProvider?:TextEmbeddingProvider|null;metadataRecallEnabled?:boolean;maxItems?:number;byteBudget?:number}={}){
+  const environmentCapacity=Number(process.env.NK_MEMORY_MAX_ITEMS);
+  const requestedCapacity=options.maxItems??(Number.isFinite(environmentCapacity)&&environmentCapacity>0?environmentCapacity:MEMORY_OS2_DEFAULT_ITEM_CAP);
+  this.maxItems=Math.max(128,Math.min(MEMORY_OS2_MAX_ITEM_CAP,Math.floor(Number.isFinite(Number(requestedCapacity))?Number(requestedCapacity):MEMORY_OS2_DEFAULT_ITEM_CAP)));
+  const environmentByteBudget=Number(process.env.NK_MEMORY_BYTE_BUDGET_BYTES);
+  const configuredByteBudget=options.byteBudget??(Number.isFinite(environmentByteBudget)&&environmentByteBudget>0?environmentByteBudget:null);
+  this.byteBudgetOverride=configuredByteBudget===null?null:Math.max(MEMORY_OS2_MIN_BYTE_BUDGET,Math.min(MEMORY_OS2_MAX_BYTE_BUDGET,Math.floor(Number.isFinite(Number(configuredByteBudget))?Number(configuredByteBudget):MEMORY_OS2_DEFAULT_BYTE_BUDGET)));
+  if(this.byteBudgetOverride!==null)this.state.byteBudget=this.byteBudgetOverride;
+  this.signalFusionProfile=options.signalFusionProfile??'balanced';
+  this.signalFusion=new MemorySignalFusion(this.signalFusionProfile);
+  this.embeddingProvider=options.embeddingProvider===null?undefined:(options.embeddingProvider??LocalEmbeddingProvider.fromEnvironment());
+  this.metadataRecallEnabled=options.metadataRecallEnabled===true;
+}
  embeddingConfigured(){return Boolean(this.embeddingProvider); }
   restoreDiagnostics():MemoryRestoreDiagnostics{return {...this.lastRestoreDiagnosticsData};}
   private incrementRestoreDiagnostic(counter:'contentHashMismatchesRepaired'|'missingContentHashesRebuilt'|'invalidVectorsDiscarded'|'invalidExpiriesClosed'|'factsDowngraded'){
@@ -909,7 +929,7 @@ export class MemoryOS2{
   * memory temperature, stale counters, or retrieval diagnostics on this instance.
   */
  previewRetrieveWithDiagnostics(query:string,limit=8,goalRelevance=0,identityRelevance=0,temporalOptions:MemoryTemporalQueryOptions={}){
-   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled});
+   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled,maxItems:this.maxItems,byteBudget:this.state.byteBudget,embeddingProvider:this.embeddingProvider===undefined?null:undefined});
    isolated.restore(this.snapshot());
    const items=isolated.retrieve(query,limit,goalRelevance,identityRelevance,temporalOptions,true) as MemoryItem2[];
    return {items,diagnostics:isolated.retrievalDiagnostics(),policy:isolated.adaptivePolicyDiagnostics()};
@@ -927,7 +947,7 @@ export class MemoryOS2{
    if(!Number.isSafeInteger(limit)||limit<1||limit>64)throw new RangeError('memory-ranked-channel-preview-result-limit-invalid');
    const boundedChannelLimit=maxPerChannel;
    const boundedResultLimit=limit;
-   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled,embeddingProvider:null});
+   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled,maxItems:this.maxItems,byteBudget:this.state.byteBudget,embeddingProvider:null});
    isolated.restore(this.snapshot());
    isolated.captureRankedChannelIds=true;
    isolated.rankedChannelCaptureLimit=boundedChannelLimit;
@@ -1002,7 +1022,7 @@ export class MemoryOS2{
     this.semanticEmbeddingIndex.set(item.id,{contentHash:memoContentHash(current.content),providerId:provider.providerId,vector:clean.map(value=>value/norm),lastUsedAt:now});
     this.semanticEmbeddingRetry.delete(item.id);indexed++;
    }
-   while(this.semanticEmbeddingIndex.size>1600){
+   while(this.semanticEmbeddingIndex.size>Math.min(this.maxItems,MEMORY_OS2_EMBEDDING_CACHE_CAP)){
     let oldestId:string|undefined,oldestAt=Number.POSITIVE_INFINITY;
     for(const [id,row] of this.semanticEmbeddingIndex)if(row.lastUsedAt<oldestAt){oldestAt=row.lastUsedAt;oldestId=id;}
     if(!oldestId)break;this.semanticEmbeddingIndex.delete(oldestId);
@@ -1108,8 +1128,8 @@ export class MemoryOS2{
        if(!current||!eligible(current)||memoContentHash(current.content)!==requested.contentHash)continue;
        this.semanticEmbeddingIndex.set(current.id,{contentHash:requested.contentHash,providerId:provider.providerId,vector,lastUsedAt:now});newlyIndexed++;
      }
-     // Keep one compact index for the canonical memory's maximum 1600 rows.
-     while(this.semanticEmbeddingIndex.size>1600){
+     // Keep the derived vector index compact independently of the canonical memory capacity.
+     while(this.semanticEmbeddingIndex.size>Math.min(this.maxItems,MEMORY_OS2_EMBEDDING_CACHE_CAP)){
        let oldestId:string|undefined,oldestAt=Number.POSITIVE_INFINITY;
        for(const [id,row] of this.semanticEmbeddingIndex)if(row.lastUsedAt<oldestAt){oldestAt=row.lastUsedAt;oldestId=id;}
        if(!oldestId)break;this.semanticEmbeddingIndex.delete(oldestId);
@@ -1186,7 +1206,7 @@ export class MemoryOS2{
    implicitConflictsDeferred:Math.max(0,Math.floor(Number((s as any)?.implicitConflictsDeferred??0))),
    provenanceProtected:Math.max(0,Math.floor(Number((s as any)?.provenanceProtected??0))),
    estimatedBytes:savedEstimate,
-   byteBudget:Math.max(16384,Math.floor(Number((s as any)?.byteBudget??524288))),
+   byteBudget:this.byteBudgetOverride??Math.max(MEMORY_OS2_MIN_BYTE_BUDGET,Math.min(MEMORY_OS2_MAX_BYTE_BUDGET,Math.floor(Number((s as any)?.byteBudget??MEMORY_OS2_DEFAULT_BYTE_BUDGET)))),
    budgetEvictions:Math.max(0,Math.floor(Number((s as any)?.budgetEvictions??0))),
    budgetMisses:Math.max(0,Math.floor(Number((s as any)?.budgetMisses??0))),
    meanEvictionRegret01:clamp(Number((s as any)?.meanEvictionRegret01??0)),
@@ -1214,12 +1234,12 @@ export class MemoryOS2{
   }
   const normalizedRows=this.state.items;
    const protectedRows=normalizedRows.filter(item=>this.isProtectedMemoryItem(item));
-   const capacityOverrunRows=Math.max(0,protectedRows.length-MEMORY_OS2_ITEM_CAP);
+   const capacityOverrunRows=Math.max(0,protectedRows.length-this.maxItems);
    const retainedIds=new Set<string>();
    if(capacityOverrunRows>0){for(const item of protectedRows)retainedIds.add(item.id);}
    else{
     const protectedIds=new Set(protectedRows.map(item=>item.id));
-    const slots=MEMORY_OS2_ITEM_CAP-protectedRows.length;
+    const slots=this.maxItems-protectedRows.length;
     const selectedUnprotected=normalizedRows.filter(item=>!protectedIds.has(item.id)).sort((a,b)=>
      this.memoryRetentionScore(b)-this.memoryRetentionScore(a)||b.lastAccessAt-a.lastAccessAt||b.createdAt-a.createdAt||a.id.localeCompare(b.id)
     ).slice(0,slots);
@@ -1645,7 +1665,7 @@ export class MemoryOS2{
    }).slice(0,6).map(x=>x.id);
    item.causalLinks=this.state.items.slice(0,256).filter(x=>x.causalLinks.includes(item.id)).slice(0,3).map(x=>x.id);
    item.contradictionLinks=best.filter(x=>x.sim>=.64&&sharedEntityCount(entities,x.x.entities)>=2&&hasNegationPolarityDifference(item.content,x.x.content)).map(x=>x.x.id).slice(0,4);
-   const requiredEvictions=Math.max(0,this.state.items.length-MEMORY_OS2_ITEM_CAP+1);
+   const requiredEvictions=Math.max(0,this.state.items.length-this.maxItems+1);
    if(requiredEvictions>0){
     const victims=this.selectCapacityVictims(requiredEvictions);
     if(victims.length!==requiredEvictions)throw new MemoryCapacityExhaustedError(requiredEvictions,victims.length);
@@ -1695,7 +1715,7 @@ export class MemoryOS2{
    // or temporal policy buckets after enough ordinary retrievals.
    const contextCausal=(queryIntentMode==='causal'||/\b(why|cause|causal|because|reason|effect|consequence)\b/iu.test(query)||/(причин|почему|следств)/iu.test(query))?1:0;
    const contextTemporal=(temporalMode!=='current'||queryIntentMode==='episodic'||/\b(today|now|yesterday|recent|recently|last|earlier|week|month|year)\b/iu.test(query)||/(сегодня|сейчас|вчера|недав|послед|раньше|недел|месяц|год)/iu.test(query))?1:0;
-   this.activePolicy=this.adaptivePolicy.choose({pressure01:clamp(this.state.items.length/1600),goal01:clamp(goalRelevance),causal01:contextCausal,temporal01:contextTemporal,mobile:true},now);
+   this.activePolicy=this.adaptivePolicy.choose({pressure01:clamp(this.state.items.length/this.maxItems),goal01:clamp(goalRelevance),causal01:contextCausal,temporal01:contextTemporal,mobile:true},now);
    if(this.linkSupportCacheVersion!==this.state.linkUpdates||!this.linkSupportCache){
      const support=new Map<string,number>();
      for(const source of this.state.items){
@@ -2053,7 +2073,7 @@ export class MemoryOS2{
   const contextTemporal=temporalMode!=='current'||queryIntentMode==='episodic'||/\b(today|now|yesterday|recent|recently|last|earlier|week|month|year)\b/iu.test(query)||/(сегодня|сейчас|вчера|недав|послед|раньше|недел|месяц|год)/iu.test(query);
   this.state.semanticQueries++;
   this.activePolicy=this.adaptivePolicy.choose({
-   pressure01:clamp(this.state.items.length/1600),
+   pressure01:clamp(this.state.items.length/this.maxItems),
    goal01:clamp(goalRelevance),
    causal01:contextCausal?1:0,
    temporal01:contextTemporal?1:0,
@@ -2354,7 +2374,8 @@ export class MemoryOS2{
   return this.removeCanonicalItemById(id,reason,false);
  }
  enforceByteBudget(options:{maxBytes?:number;tick?:number;protectedIds?:string[];reason?:string;valueAdjustment?:(m:MemoryItem2)=>number}={}){
-   const budget=Math.max(16384,Math.floor(Number(options.maxBytes??this.state.byteBudget??524288)));
+   const requestedBudget=Number(options.maxBytes??this.state.byteBudget??MEMORY_OS2_DEFAULT_BYTE_BUDGET);
+   const budget=Math.max(MEMORY_OS2_MIN_BYTE_BUDGET,Math.min(MEMORY_OS2_MAX_BYTE_BUDGET,Math.floor(Number.isFinite(requestedBudget)?requestedBudget:MEMORY_OS2_DEFAULT_BYTE_BUDGET)));
    this.state.byteBudget=budget;
    const protectedIds=new Set(options.protectedIds??[]);
    const removed:string[]=[];
@@ -2405,7 +2426,8 @@ export class MemoryOS2{
    if(ageDays<7&&m.dormant&&durability>.42&&!invalidHistorical)m.dormant=false;
   }
   if(now-this.state.lastConflictScanAt>=1000)this.adjudicateImplicitConflicts({at:now,limit:32,pairBudget:192});
-  const hardCap=Math.max(128,Math.min(MEMORY_OS2_ITEM_CAP,Math.floor(options.maxItems??MEMORY_OS2_ITEM_CAP)));
+  const requestedHardCap=Number(options.maxItems??this.maxItems);
+  const hardCap=Math.max(128,Math.min(this.maxItems,Math.floor(Number.isFinite(requestedHardCap)?requestedHardCap:this.maxItems)));
   const required=Math.max(0,this.state.items.length-hardCap);
   for(const victim of this.selectCapacityVictims(required))if(this.forgetById(victim.id,'capacity'))removedIds.push(victim.id);
   if(pressure>=.85){
@@ -2419,7 +2441,7 @@ export class MemoryOS2{
  }
 
  applyResidencyPlan(input:{hotBudget?:number;warmBudget?:number;coldBudget?:number;pressure01?:number;identityTension01?:number}={}){
-   const defaultPlan=this.residencyGovernor.plan({hotBudget:input.hotBudget??32,warmBudget:input.warmBudget??192,coldBudget:input.coldBudget??768,pressure01:input.pressure01??0,identityTension01:input.identityTension01??0});
+   const defaultPlan=this.residencyGovernor.plan({hotBudget:input.hotBudget??32,warmBudget:input.warmBudget??192,coldBudget:input.coldBudget??768,pressure01:input.pressure01??0,identityTension01:input.identityTension01??0,maxItems:this.maxItems});
    const protectedKinds=(m:MemoryItem2)=>m.kind==='identity'||m.kind==='autobiographical';
    const ranked=this.state.items.slice().sort((a,b)=>{
      const pa=protectedKinds(a)?1:0,pb=protectedKinds(b)?1:0;
@@ -2455,7 +2477,7 @@ export class MemoryOS2{
      this.documentFrequency.set(token,previousDf+1);
      let ids=this.tokenIndex.get(token);
      if(!ids){ids=new Set<string>();this.tokenIndex.set(token,ids);}
-     // The corpus itself is capped at 1600 memories; retain complete postings so
+     // The canonical corpus may use the explicit 10k profile; retain complete postings so
      // a token cannot silently hide newer/high-value rows after an arbitrary 96-ID prefix.
      if(!ids.has(item.id))ids.add(item.id);
      if(previousDf===0)for(const gram of charTrigrams(token)){let posting=this.characterGramIndex.get(gram);if(!posting){posting=new Set<string>();this.characterGramIndex.set(gram,posting);}posting.add(token);}
@@ -2591,6 +2613,7 @@ export class MemoryOS2{
  }
 
  size(){return this.state.items.length;}
+ capacityLimit(){return this.maxItems;}
  snapshotItem(id:string):MemoryItem2|null {
   const item=this.itemIndex.get(String(id));
   return item?structuredClone(item):null;
@@ -2634,7 +2657,7 @@ export class MemoryOS2{
  capacityDiagnostics(){
   const protectedRows=this.state.items.filter(item=>this.isProtectedMemoryItem(item)).length;
   const items=this.state.items.length;
-  return {items,hardCap:MEMORY_OS2_ITEM_CAP,overCapacity:items>MEMORY_OS2_ITEM_CAP,overCapacityRows:Math.max(0,items-MEMORY_OS2_ITEM_CAP),protectedRows,evictableRows:items-protectedRows};
+  return {items,hardCap:this.maxItems,overCapacity:items>this.maxItems,overCapacityRows:Math.max(0,items-this.maxItems),protectedRows,evictableRows:items-protectedRows};
  }
  retrievalDiagnostics(){return {candidateCount:this.lastCandidateCount,totalItems:this.state.items.length,pruning01:this.state.items.length?Math.max(0,1-this.lastCandidateCount/this.state.items.length):0,signalFusion:true,hybridRetrieval:true,...this.lastHybridDiagnostics};}
  indexDiagnostics(){
@@ -2693,8 +2716,8 @@ export class MemoryOS2{
   let totalErrors=0,totalWarnings=0;
   const add=(code:string,severity:'error'|'warning',memoryId:string|null,detail:string)=>{if(severity==='error')totalErrors++;else totalWarnings++;if(issues.length<maxIssues)issues.push({code,severity,memoryId,detail:detail.slice(0,240)});};
   if(restore.invalidRowsDropped>0)add('restore-invalid-rows-dropped','error',null,String(restore.invalidRowsDropped)+' malformed snapshot rows were rejected before indexing.');
-  if(restore.truncatedRows>0)add('restore-row-limit-truncated','warning',null,String(restore.truncatedRows)+' lower-retention unprotected snapshot rows were omitted to respect the 1600-record restore limit.');
-   if(restore.capacityOverrunRows>0)add('restore-protected-capacity-overrun','warning',null,String(restore.capacityOverrunRows)+' protected snapshot rows exceed the normal 1600-record cap and were preserved losslessly.');
+  if(restore.truncatedRows>0)add('restore-row-limit-truncated','warning',null,String(restore.truncatedRows)+' lower-retention unprotected snapshot rows were omitted to respect the configured '+this.maxItems+'-record limit.');
+   if(restore.capacityOverrunRows>0)add('restore-protected-capacity-overrun','warning',null,String(restore.capacityOverrunRows)+' protected snapshot rows exceed the configured '+this.maxItems+'-record cap and were preserved losslessly.');
    if(restore.danglingLinksPruned>0)add('restore-dangling-links-pruned','warning',null,String(restore.danglingLinksPruned)+' relationship references to rows outside the restored canonical set were removed.');
   if(restore.duplicateIdsResolved>0)add('restore-duplicate-ids-resolved','warning',null,String(restore.duplicateIdsResolved)+' duplicate-ID rows were resolved using temporal/revision authority.');
   if(restore.identityConflictsQuarantined>0)add('restore-identity-conflicts-quarantined','error',null,String(restore.identityConflictsQuarantined)+' tied conflicting memory identities were quarantined.');

@@ -7,6 +7,9 @@ on:
       - "runtime/neuro-kurisu/src/organism/developmental/MemoryOS2.ts"
       - "runtime/neuro-kurisu/src/organism/memory/**"
       - "runtime/neuro-kurisu/src/organism/core/MemorySubsystemRuntime.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/developmental/P75MemoryContinuumOS.ts"
+      - "runtime/neuro-kurisu/src/organism/developmental/MemoryResidencyGovernor.ts"
       - "runtime/neuro-kurisu/tests/**memory*"
       - "runtime/neuro-kurisu/tests/**retrieval*"
       - "runtime/neuro-kurisu/tests/**restore*"
@@ -20,6 +23,9 @@ on:
       - "runtime/neuro-kurisu/src/organism/developmental/MemoryOS2.ts"
       - "runtime/neuro-kurisu/src/organism/memory/**"
       - "runtime/neuro-kurisu/src/organism/core/MemorySubsystemRuntime.ts"
+      - "runtime/neuro-kurisu/src/organism/core/OrganismCore.ts"
+      - "runtime/neuro-kurisu/src/organism/developmental/P75MemoryContinuumOS.ts"
+      - "runtime/neuro-kurisu/src/organism/developmental/MemoryResidencyGovernor.ts"
       - "runtime/neuro-kurisu/tests/**memory*"
       - "runtime/neuro-kurisu/tests/**retrieval*"
       - "runtime/neuro-kurisu/tests/**restore*"
@@ -62,6 +68,7 @@ jobs:
           node --experimental-strip-types tests/memory-byte-budget-consistency.mjs
           node --experimental-strip-types tests/memory-byte-estimate-idempotency.mjs
           node --experimental-strip-types tests/memory-capacity-protection.mjs
+          node --experimental-strip-types tests/memory-scale-10k-capacity-retrieval.mjs
           node --experimental-strip-types tests/memory-duplicate-id-write-guard.mjs
           node --experimental-strip-types tests/memory-write-defaults-integrity.mjs
           node --experimental-strip-types tests/memoryos2-byte-accounting-workpass70.mjs
