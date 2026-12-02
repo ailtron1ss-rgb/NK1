@@ -929,7 +929,7 @@ export class MemoryOS2{
   * memory temperature, stale counters, or retrieval diagnostics on this instance.
   */
  previewRetrieveWithDiagnostics(query:string,limit=8,goalRelevance=0,identityRelevance=0,temporalOptions:MemoryTemporalQueryOptions={}){
-   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled,maxItems:this.maxItems,byteBudget:this.state.byteBudget,embeddingProvider:this.embeddingProvider??null});
+   const isolated=new MemoryOS2({signalFusionProfile:this.signalFusionProfile,metadataRecallEnabled:this.metadataRecallEnabled,maxItems:this.maxItems,byteBudget:this.state.byteBudget,embeddingProvider:this.embeddingProvider===undefined?null:undefined});
    isolated.restore(this.snapshot());
    const items=isolated.retrieve(query,limit,goalRelevance,identityRelevance,temporalOptions,true) as MemoryItem2[];
    return {items,diagnostics:isolated.retrievalDiagnostics(),policy:isolated.adaptivePolicyDiagnostics()};
