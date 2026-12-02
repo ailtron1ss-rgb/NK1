@@ -109,14 +109,31 @@ try {
   report.diagnostics = await audit.innerText();
   const allSecondaryMatch = report.diagnostics.match(/All secondary meshes:[ ]*([0-9]+)/);
   const xpbdMatch = report.diagnostics.match(/XPBD surface particles:[ ]*([0-9]+)[ ]+mesh/);
+  const canvasXpbdParticles = await canvas.evaluate((element) => Number(element.dataset.avatarSecondaryParticleMeshCount || 0));
+  // The collision pass only publishes its result from a render frame; on a slow
+  // software renderer the frame can land between individual evaluate() calls, so
+  // read every collision field from one atomic snapshot after readiness is set.
+  const bodyCollision = await page.waitForFunction(() => {
+    const element = document.querySelector('canvas[aria-label="3D-модель Курису, потяните для поворота"]');
+    if (!(element instanceof HTMLElement) || element.dataset.avatarSecondaryBodyCollisionReady !== "true") return null;
+    let build;
+    try { build = JSON.parse(element.dataset.avatarSecondaryBodyCollisionBuild || "{}"); }
+    catch { build = { reason: "invalid-diagnostic-json" }; }
+    return {
+      surface: element.dataset.avatarSecondaryBodyCollisionSurface || "none",
+      ready: true,
+      vertices: Number(element.dataset.avatarSecondaryBodyCollisionCount || 0),
+      build,
+    };
+  }, undefined, { timeout: 15_000, polling: 50 }).then((handle) => handle.jsonValue()).catch(() => null);
   report.secondaryRuntimeCounts = {
     allSecondary: allSecondaryMatch ? Number(allSecondaryMatch[1]) : null,
     xpbdParticles: xpbdMatch ? Number(xpbdMatch[1]) : null,
-    canvasXpbdParticles: await canvas.evaluate((element) => Number(element.dataset.avatarSecondaryParticleMeshCount || 0)),
-    bodyCollisionSurface: await canvas.evaluate((element) => element.dataset.avatarSecondaryBodyCollisionSurface || "none"),
-    bodyCollisionReady: await canvas.evaluate((element) => element.dataset.avatarSecondaryBodyCollisionReady === "true"),
-    bodyCollisionVertices: await canvas.evaluate((element) => Number(element.dataset.avatarSecondaryBodyCollisionCount || 0)),
-    bodyCollisionBuild: await canvas.evaluate((element) => { try { return JSON.parse(element.dataset.avatarSecondaryBodyCollisionBuild || "{}"); } catch { return { reason: "invalid-diagnostic-json" }; } }),
+    canvasXpbdParticles,
+    bodyCollisionSurface: bodyCollision?.surface ?? "none",
+    bodyCollisionReady: bodyCollision?.ready ?? false,
+    bodyCollisionVertices: bodyCollision?.vertices ?? 0,
+    bodyCollisionBuild: bodyCollision?.build ?? await canvas.evaluate((element) => { try { return JSON.parse(element.dataset.avatarSecondaryBodyCollisionBuild || "{}"); } catch { return { reason: "invalid-diagnostic-json" }; } }),
     expected: report.expectedSecondaryParticleMeshes,
   };
   assert.equal(report.secondaryRuntimeCounts.allSecondary, 13,
