@@ -238,4 +238,23 @@ assert.equal((await families.requestToolApproval('http.research.probe.nomega-reg
     'the existing Undo-First boundary must remain the governing pre-execution gate');
 }
 
-console.log('WORKPASS53_ACTION_APPROVAL_BOUNDARY=PASS scenarios=28');
+{
+  const gateway = new ActionGateway({ live: true });
+  gateway.setExecutionLedgerPersister(async () => {});
+  gateway.registerTool({
+    id: 'fixture.vendor.destructive-web',
+    capability: 'opaque.provider.operation',
+    destructive: true,
+    permissionClass: 'web',
+    execute: async () => ({ accepted: true }),
+  });
+  const descriptor = gateway.listTools().find(tool => tool.id === 'fixture.vendor.destructive-web');
+  assert.equal(descriptor.permissionClass, 'web',
+    'an explicit canonical class must still override the destructive fallback');
+  assert.equal(descriptor.requiresApproval, true);
+  const report = gateway.toolGovernanceReport().tools.find(tool => tool.id === 'fixture.vendor.destructive-web');
+  assert.equal(report.permissionClass, 'web');
+  assert.equal(report.required.approval, true);
+}
+
+console.log('WORKPASS53_ACTION_APPROVAL_BOUNDARY=PASS scenarios=29');

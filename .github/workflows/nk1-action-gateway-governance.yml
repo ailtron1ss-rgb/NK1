@@ -2,7 +2,7 @@ name: NK1 Action Gateway governance
 
 on:
   push:
-    branches: [workpass70-source]
+    branches: [workpass70-source, port/action-gateway-permission-class-precedence-20261202]
     paths:
       - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
       - "runtime/neuro-kurisu/src/organism/system/OutcomeVerificationService.ts"
@@ -62,3 +62,5 @@ jobs:
         run: npm --prefix runtime/neuro-kurisu run test:workpass294:correlated-postcondition
       - name: Action Gateway restore snapshot boundary
         run: node --experimental-strip-types runtime/neuro-kurisu/tests/action-gateway-restore-boundary-workpass647.mjs
+      - name: Explicit permission-class precedence regression
+        run: node --experimental-strip-types runtime/neuro-kurisu/tests/workpass53-action-approval-boundary.mjs
