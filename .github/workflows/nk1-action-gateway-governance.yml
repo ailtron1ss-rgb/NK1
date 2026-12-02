@@ -2,7 +2,7 @@ name: NK1 Action Gateway governance
 
 on:
   push:
-    branches: [workpass70-source]
+    branches: [workpass70-source, port/action-gateway-permission-class-precedence-20261202]
     paths:
       - "runtime/neuro-kurisu/src/organism/system/ActionGateway.ts"
       - "runtime/neuro-kurisu/src/organism/system/OutcomeVerificationService.ts"
