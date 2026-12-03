@@ -10,26 +10,26 @@
     "evidenceRef": "docs/RELEASE_LICENSE_VENDOR_EVIDENCE_2026-10-31_RU.md"
   },
   "rootProject": {
-    "status": "pending",
-    "licenseExpression": "NOASSERTION",
-    "redistributionApproved": false,
-    "reviewerType": null,
-    "reviewer": null,
-    "reviewedAt": null,
-    "evidenceRef": "docs/RELEASE_LICENSE_VENDOR_EVIDENCE_2026-10-31_RU.md#root-project",
+    "status": "approved",
+    "licenseExpression": "LicenseRef-NK1-Private-All-Rights-Reserved",
+    "redistributionApproved": true,
+    "reviewerType": "human",
+    "reviewer": "ailtron1ss-rgb (repository owner)",
+    "reviewedAt": "2026-11-30T10:19:00+03:00",
+    "evidenceRef": "docs/RELEASE_LICENSE_VENDOR_EVIDENCE_2026-10-31_RU.md#owner-authorization-2026-11-30",
     "scope": "repository-root",
-    "note": "No repository-root LICENSE was found in the current source tree. NOASSERTION records the absence of a declared root license; it is not permission to redistribute."
+    "note": "Owner-confirmed proprietary project code. Public distribution of the owner's own NK1 source is authorized; all other rights remain reserved. This is not an open-source license."
   },
   "runtimeProject": {
-    "status": "pending",
+    "status": "approved",
     "licenseExpression": "LicenseRef-NK1-Private-All-Rights-Reserved",
-    "redistributionApproved": false,
-    "reviewerType": null,
-    "reviewer": null,
-    "reviewedAt": null,
-    "evidenceRef": "runtime/neuro-kurisu/LICENSE",
+    "redistributionApproved": true,
+    "reviewerType": "human",
+    "reviewer": "ailtron1ss-rgb (repository owner)",
+    "reviewedAt": "2026-11-30T10:19:00+03:00",
+    "evidenceRef": "docs/RELEASE_LICENSE_VENDOR_EVIDENCE_2026-10-31_RU.md#owner-authorization-2026-11-30",
     "scope": "runtime/neuro-kurisu",
-    "note": "The local runtime LICENSE states private / all rights reserved. LicenseRef-NK1-Private-All-Rights-Reserved is an internal identifier for that notice, not an open-source license or redistribution grant."
+    "note": "Owner-confirmed proprietary runtime code. Public distribution of the owner's own NK1 Runtime source is authorized; all other rights remain reserved. This is not an open-source license."
   },
   "lockedNpmDependencies": {
     "status": "pending",
@@ -220,6 +220,20 @@
       "inventoryStatus": "license-text-present-id-needs-review",
       "spdxIdentifier": "MIT",
       "note": "Classify this license/NOTICE evidence and confirm compatibility with the intended release distribution. Local text matches the upstream license file."
+    },
+    {
+      "status": "pending",
+      "licenseExpression": "MIT",
+      "redistributionApproved": false,
+      "reviewerType": null,
+      "reviewer": null,
+      "reviewedAt": null,
+      "evidenceRef": "legacy/input-archives/hexis-selected-2026-10-24/SOURCE_MANIFEST.md#upstream",
+      "path": "legacy/input-archives/hexis-selected-2026-10-24/LICENSE",
+      "sha256": "b5138e29f1b4a2ca7f6106af7317efb23d89e255867609b79cd26baef4843308",
+      "inventoryStatus": "upstream-license-exact-match",
+      "spdxIdentifier": "MIT",
+      "note": "Local LICENSE is byte-identical to QuixiAI/Hexis LICENSE at pinned upstream commit 9e718951dc2a50dfcdc6f22513a1916315840132. This is a license evidence classification only; human redistribution review remains pending."
     },
     {
       "status": "pending",
