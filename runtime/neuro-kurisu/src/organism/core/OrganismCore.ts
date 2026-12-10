@@ -10300,7 +10300,9 @@ export class OrganismCore {
             }
             if (this.config.enableB2505CompositionalReplay && this.developmentalNeural.b2505CompositionalReplayComposer.diagnostics().cycles > 0) {
                 this.developmentalNeural.b2505CompositionalReplayComposer.afterOutcome({ tick: state.tick, action: trace.selected.action, reward01: reward01, nextState01: outcomeNextState, verified01: (Boolean(outcome.worldTransition) || Boolean(outcome.evidenceSource)) ? 1 : 0, predictionError01: surprise });
-                const brainstemSleepFrame = brainstemSleepFrameForDecision(this.persisted.system.brainstemArousalSleep, trace.tick);
+                const persistedBrainstemState = this.persisted.system.brainstemArousalSleep;
+                const brainstemSleepFrame = brainstemSleepFrameForDecision(persistedBrainstemState, trace.tick);
+                const brainstemFrameUnavailable = Boolean(persistedBrainstemState) && !brainstemSleepFrame;
                 const sleepStage = brainstemSleepFrame?.sleepStage ?? 'wake';
                 const sleepStageActive = sleepStage === 'nrem' || sleepStage === 'rem';
                 const consolidation = this.config.enableB2507ConsolidationScheduler
@@ -10314,8 +10316,11 @@ export class OrganismCore {
                         thermal01: this.persisted.facets.embodiment.body.thermalStrain01 ?? 0.2,
                         resting01: trace.selected.action === 'rest' || sleepStageActive ? 1 : 0,
                         sleepStage,
-                        memoryReplayScale01: brainstemSleepFrame?.memoryReplayScale01,
-                        consolidationQuota01: brainstemSleepFrame?.consolidationQuota01,
+                        // If a canonical Brainstem state exists but its frame belongs to
+                        // another tick, fail closed. Delayed feedback must not borrow a newer
+                        // sleep phase or silently regain the unconstrained legacy replay quota.
+                        memoryReplayScale01: brainstemSleepFrame?.memoryReplayScale01 ?? (brainstemFrameUnavailable ? 0 : undefined),
+                        consolidationQuota01: brainstemSleepFrame?.consolidationQuota01 ?? (brainstemFrameUnavailable ? 0 : undefined),
                     })
                     : null;
                 if (consolidation && consolidation.budget > 0)
