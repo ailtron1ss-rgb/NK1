@@ -102,6 +102,18 @@ const remPlan = b2507.plan({
 });
 assert.ok(remPlan.budget <= 2, 'REM must remain below the NREM deep-replay budget');
 
+const zeroQuota = b2507.plan({
+  tick: 4,
+  ...pressure,
+  resting01: 1,
+  sleepStage: 'nrem',
+  memoryReplayScale01: 0,
+  consolidationQuota01: 0,
+});
+assert.equal(zeroQuota.budget, 0, 'zero brainstem quota must suppress consolidation');
+assert.equal(zeroQuota.mode, 'awake', 'zero replay budget must not report an active deep mode');
+assert.equal(zeroQuota.reason, 'brainstem-quota-zero');
+
 const thermalGuard = b2507.plan({
   tick: 4,
   ...pressure,

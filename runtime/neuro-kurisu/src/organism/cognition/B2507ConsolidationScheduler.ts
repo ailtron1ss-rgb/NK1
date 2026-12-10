@@ -121,12 +121,17 @@ export class B2507ConsolidationScheduler {
     const consolidationQuota = clamp(input.consolidationQuota01 ?? 1);
     const stageBudgetCeiling = Math.ceil(Math.max(replayScale, consolidationQuota) * 8);
     const allowedBudgets = [0, 1, 2, 4, 8] as const;
+    const plannedBudget = budget;
     budget = allowedBudgets
       .filter(candidate => candidate <= Math.min(budget, stageBudgetCeiling))
       .at(-1) ?? 0;
     if (sleepStage === 'rem' && budget > 2) {
       budget = 2;
       reason = 'rem-bounded-replay';
+    }
+    if (plannedBudget > 0 && budget === 0 && !thermalBlock && input.energy01 >= 0.22) {
+      mode = 'awake';
+      reason = 'brainstem-quota-zero';
     }
 
     this.state.tick = input.tick;
@@ -135,9 +140,7 @@ export class B2507ConsolidationScheduler {
     this.state.mode = mode;
     this.state.budget = budget;
     this.state.sleepStage = sleepStage;
-    this.state.lastReason = budget === 0 && !thermalBlock && input.energy01 >= 0.22
-      ? 'brainstem-quota-zero'
-      : reason;
+    this.state.lastReason = reason;
 
     if (mode === 'awake') this.state.awakeCycles++;
     if (mode === 'replay') this.state.replayCycles++;
