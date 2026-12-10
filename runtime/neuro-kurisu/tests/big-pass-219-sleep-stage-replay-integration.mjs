@@ -56,18 +56,18 @@ assert.ok(frame.memoryReplayScale01 < 0.5, 'REM must reduce hippocampal replay b
 assert.ok(frame.consolidationQuota01 > frame.memoryReplayScale01, 'REM should retain a bounded consolidation quota');
 assert.equal(brainstem.diagnostics().sleepStageTransitions, 2, 'sleep entry and NREM-to-REM must be counted');
 
-for (let tick = BRAINSTEM_NREM_STAGE_TICKS + 2; tick <= BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS + 1; tick++) {
+for (let tick = BRAINSTEM_NREM_STAGE_TICKS + 2; tick <= BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS; tick++) {
   frame = brainstem.tick({ tick, ...sleepInput });
 }
 assert.equal(frame.sleepStage, 'rem', 'REM must remain active for the full configured duration');
 assert.equal(frame.sleepStageProgress01, 1, 'the final REM tick must report complete phase progress');
-frame = brainstem.tick({ tick: BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS + 2, ...sleepInput });
+frame = brainstem.tick({ tick: BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS + 1, ...sleepInput });
 assert.equal(frame.sleepStage, 'nrem', 'REM must return to NREM only after its full duration');
 assert.equal(brainstem.diagnostics().completedSleepCycles, 1, 'completed cycles count REM-to-NREM transitions, not sleep ticks');
 assert.equal(brainstem.diagnostics().sleepStageTransitions, 3, 'all sleep-stage transitions must be counted');
 
 const awake = brainstem.tick({
-  tick: BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS + 3,
+  tick: BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS + 2,
   sleepPressure01: 0.05,
   arousalDemand01: 0.99,
   energy01: 0.95,
