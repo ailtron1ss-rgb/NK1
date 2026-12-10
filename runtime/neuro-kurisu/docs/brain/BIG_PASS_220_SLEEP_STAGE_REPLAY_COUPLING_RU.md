@@ -26,3 +26,8 @@
 ## Доказательные границы
 
 Это детерминированная вычислительная state machine для прототипа. Она не моделирует EEG, биологические NREM/REM механизмы или субъективный сон; улучшение памяти/обучения должно отдельно подтверждаться holdout/ablation benchmark.
+
+
+## Typecheck toolchain hardening
+
+Runtime now declares TypeScript 5.9.3 as a pinned development dependency and commits its exact lock entry. Runtime-only CI jobs therefore use semantic `tsc -p tsconfig.clean.json --noEmit` through the existing `typecheck-runtime.mjs` selection order instead of silently falling back to Node syntax stripping. TypeScript version and package integrity are pinned in `package-lock.json`.
