@@ -10299,7 +10299,24 @@ export class OrganismCore {
             }
             if (this.config.enableB2505CompositionalReplay && this.developmentalNeural.b2505CompositionalReplayComposer.diagnostics().cycles > 0) {
                 this.developmentalNeural.b2505CompositionalReplayComposer.afterOutcome({ tick: state.tick, action: trace.selected.action, reward01: reward01, nextState01: outcomeNextState, verified01: (Boolean(outcome.worldTransition) || Boolean(outcome.evidenceSource)) ? 1 : 0, predictionError01: surprise });
-                const consolidation = this.config.enableB2507ConsolidationScheduler ? this.developmentalNeural.b2507ConsolidationScheduler.plan({ tick: state.tick, uncertainty01: state.needs.uncertainty, predictionError01: state.predictionError, novelty01: state.needs.novelty, energy01: state.needs.energy, cognitiveLoad01: state.needs.cognitiveLoad, thermal01: .2, resting01: trace.selected.action === 'rest' ? 1 : 0 }) : null;
+                const brainstemSleepFrame = this.persisted.system.brainstemArousalSleep?.lastFrame;
+                const sleepStage = brainstemSleepFrame?.sleepStage ?? 'wake';
+                const sleepStageActive = sleepStage === 'nrem' || sleepStage === 'rem';
+                const consolidation = this.config.enableB2507ConsolidationScheduler
+                    ? this.developmentalNeural.b2507ConsolidationScheduler.plan({
+                        tick: state.tick,
+                        uncertainty01: state.needs.uncertainty,
+                        predictionError01: state.predictionError,
+                        novelty01: state.needs.novelty,
+                        energy01: state.needs.energy,
+                        cognitiveLoad01: state.needs.cognitiveLoad,
+                        thermal01: this.persisted.facets.embodiment.body.thermalStrain01 ?? 0.2,
+                        resting01: trace.selected.action === 'rest' || sleepStageActive ? 1 : 0,
+                        sleepStage,
+                        memoryReplayScale01: brainstemSleepFrame?.memoryReplayScale01,
+                        consolidationQuota01: brainstemSleepFrame?.consolidationQuota01,
+                    })
+                    : null;
                 if (consolidation && consolidation.budget > 0)
                     this.developmentalNeural.b2505CompositionalReplayComposer.consolidate(consolidation.budget);
                 this.persisted.system.b2505CompositionalReplayComposer = this.developmentalNeural.b2505CompositionalReplayComposer.snapshot();
