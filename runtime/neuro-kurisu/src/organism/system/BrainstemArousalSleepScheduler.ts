@@ -73,37 +73,74 @@ export const defaultBrainstemArousalState = (): BrainstemArousalState => ({
   lastFrame: null,
 });
 
+export function brainstemSleepFrameForDecision(
+  state: Pick<BrainstemArousalState, 'lastFrame'> | null | undefined,
+  decisionTick: number,
+): BrainstemArousalFrame | undefined {
+  if (!state?.lastFrame || !Number.isSafeInteger(decisionTick) || decisionTick < 0) return undefined;
+  return state.lastFrame.tick === decisionTick ? state.lastFrame : undefined;
+}
+
 export class BrainstemArousalSleepScheduler {
   private state = defaultBrainstemArousalState();
 
   restore(raw?: Partial<BrainstemArousalState> | null) {
-    const d = defaultBrainstemArousalState();
-    const r = raw ?? {};
+    const defaults = defaultBrainstemArousalState();
+    const source = raw ?? {};
     const mode: BrainStateMode =
-      r.mode === 'active' || r.mode === 'recovery' || r.mode === 'sleep' ? r.mode : 'wake';
+      source.mode === 'active' || source.mode === 'recovery' || source.mode === 'sleep'
+        ? source.mode
+        : 'wake';
     const sleepStage: BrainSleepStage = mode !== 'sleep'
       ? 'wake'
-      : r.sleepStage === 'rem' ? 'rem' : 'nrem';
+      : source.sleepStage === 'rem' ? 'rem' : 'nrem';
+    const stageLimit = sleepStage === 'rem' ? BRAINSTEM_REM_STAGE_TICKS : BRAINSTEM_NREM_STAGE_TICKS;
+    const safeUnit = (value: unknown, fallback: number) =>
+      typeof value === 'number' && Number.isFinite(value) ? clamp(value) : fallback;
+    const lastFrame = source.lastFrame && typeof source.lastFrame === 'object'
+      ? {
+          ...structuredClone(source.lastFrame),
+          tick: safeCounter(source.lastFrame.tick),
+          mode,
+          sleepStage,
+          sleepStageProgress01: mode === 'sleep'
+            ? clamp(source.lastFrame.sleepStageProgress01 ?? 0)
+            : 0,
+          arousal01: safeUnit(source.lastFrame.arousal01, defaults.arousal01),
+          computeScale01: safeUnit(source.lastFrame.computeScale01, 0),
+          plasticityScale01: safeUnit(source.lastFrame.plasticityScale01, 0),
+          consolidationQuota01: safeUnit(source.lastFrame.consolidationQuota01, 0),
+          memoryReplayScale01: safeUnit(source.lastFrame.memoryReplayScale01, 0),
+          wakeInhibition01: safeUnit(source.lastFrame.wakeInhibition01, 0),
+          sleepNeed01: safeUnit(source.lastFrame.sleepNeed01, defaults.sleepNeed01),
+          restorative01: safeUnit(source.lastFrame.restorative01, 0),
+          reason: Array.isArray(source.lastFrame.reason)
+            ? source.lastFrame.reason.filter((item): item is string => typeof item === 'string').slice(0, 12)
+            : ['restored-state'],
+          transition: typeof source.lastFrame.transition === 'string' ? source.lastFrame.transition : null,
+        }
+      : null;
+
     this.state = {
-      ...d,
-      ...r,
+      ...defaults,
       version: 1,
-      mode,
+      ticks: safeCounter(source.ticks),
+      sleepCycles: safeCounter(source.sleepCycles),
+      completedSleepCycles: safeCounter(source.completedSleepCycles),
+      sleepStageTransitions: safeCounter(source.sleepStageTransitions),
       sleepStage,
-      sleepStageTicks: safeCounter(r.sleepStageTicks),
-      completedSleepCycles: safeCounter(r.completedSleepCycles),
-      sleepStageTransitions: safeCounter(r.sleepStageTransitions),
-      lastFrame: r.lastFrame
-        ? {
-            ...structuredClone(r.lastFrame),
-            tick: safeCounter(r.lastFrame.tick),
-            sleepStage: r.lastFrame.sleepStage === 'rem' || r.lastFrame.sleepStage === 'nrem'
-              ? r.lastFrame.sleepStage : mode === 'sleep' ? 'nrem' : 'wake',
-            sleepStageProgress01: clamp(r.lastFrame.sleepStageProgress01 ?? 0),
-          }
-        : null,
+      sleepStageTicks: mode === 'sleep' ? Math.min(safeCounter(source.sleepStageTicks), stageLimit - 1) : 0,
+      recoveryTicks: safeCounter(source.recoveryTicks),
+      protectedTicks: safeCounter(source.protectedTicks),
+      restorativeTicks: safeCounter(source.restorativeTicks),
+      transitions: safeCounter(source.transitions),
+      mode,
+      arousal01: safeUnit(source.arousal01, defaults.arousal01),
+      sleepNeed01: safeUnit(source.sleepNeed01, defaults.sleepNeed01),
+      lastFrame,
     };
   }
+
 
   snapshot() {
     return structuredClone(this.state);

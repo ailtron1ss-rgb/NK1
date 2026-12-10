@@ -119,7 +119,7 @@ export class B2507ConsolidationScheduler {
 
     const replayScale = clamp(input.memoryReplayScale01 ?? 1);
     const consolidationQuota = clamp(input.consolidationQuota01 ?? 1);
-    const stageBudgetCeiling = Math.ceil(Math.max(replayScale, consolidationQuota) * 8);
+    const stageBudgetCeiling = Math.ceil(Math.min(replayScale, consolidationQuota) * 8);
     const allowedBudgets = [0, 1, 2, 4, 8] as const;
     const plannedBudget = budget;
     budget = allowedBudgets

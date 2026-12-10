@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   BrainstemArousalSleepScheduler,
+  brainstemSleepFrameForDecision,
   BRAINSTEM_NREM_STAGE_TICKS,
   BRAINSTEM_REM_STAGE_TICKS,
 } from '../src/organism/system/BrainstemArousalSleepScheduler.ts';
@@ -32,6 +33,17 @@ assert.equal(restored.diagnostics().sleepStageTicks, brainstem.diagnostics().sle
 const expectedNext = brainstem.tick({ tick: 11, ...sleepInput });
 const restoredNext = restored.tick({ tick: 11, ...sleepInput });
 assert.deepEqual(restoredNext, expectedNext, 'restored sleep-phase progression must be deterministic');
+const exactDecisionFrame = brainstemSleepFrameForDecision(brainstem.snapshot(), 11);
+assert.equal(exactDecisionFrame?.tick, 11, 'same-tick feedback must receive its exact brainstem frame');
+assert.equal(brainstemSleepFrameForDecision(brainstem.snapshot(), 10), undefined,
+  'delayed feedback must not reuse the newer sleep phase');
+const legacyBrainstem = new BrainstemArousalSleepScheduler();
+legacyBrainstem.restore({ mode: 'sleep', ticks: -4, sleepStageTicks: 999 } as any);
+assert.equal(legacyBrainstem.diagnostics().sleepStage, 'nrem',
+  'legacy sleep snapshots without a stage must restore to NREM');
+assert.equal(legacyBrainstem.diagnostics().ticks, 0, 'invalid counters must restore to safe defaults');
+assert.equal(legacyBrainstem.diagnostics().sleepStageTicks, BRAINSTEM_NREM_STAGE_TICKS - 1,
+  'restored stage counters must remain within the phase duration');
 
 for (let tick = 12; tick <= BRAINSTEM_NREM_STAGE_TICKS; tick++) {
   frame = brainstem.tick({ tick, ...sleepInput });
@@ -101,6 +113,16 @@ const remPlan = b2507.plan({
   consolidationQuota01: 0.4,
 });
 assert.ok(remPlan.budget <= 2, 'REM must remain below the NREM deep-replay budget');
+const strictestQuotaPlan = b2507.plan({
+  tick: 4,
+  ...pressure,
+  resting01: 1,
+  sleepStage: 'nrem',
+  memoryReplayScale01: 0.9,
+  consolidationQuota01: 0.1,
+});
+assert.equal(strictestQuotaPlan.budget, 1,
+  'replay must obey the stricter of replay scale and consolidation quota');
 
 const zeroQuota = b2507.plan({
   tick: 4,
@@ -115,7 +137,7 @@ assert.equal(zeroQuota.mode, 'awake', 'zero replay budget must not report an act
 assert.equal(zeroQuota.reason, 'brainstem-quota-zero');
 
 const thermalGuard = b2507.plan({
-  tick: 4,
+  tick: 5,
   ...pressure,
   thermal01: 0.9,
   resting01: 1,
@@ -126,7 +148,7 @@ const thermalGuard = b2507.plan({
 assert.equal(thermalGuard.budget, 0, 'thermal protection must override sleep replay');
 
 const energyGuard = b2507.plan({
-  tick: 5,
+  tick: 6,
   ...pressure,
   energy01: 0.15,
   resting01: 1,

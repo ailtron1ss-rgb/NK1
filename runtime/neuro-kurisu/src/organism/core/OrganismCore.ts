@@ -1,4 +1,5 @@
 import { actionCost } from './ActionCostPolicy.ts';
+import { brainstemSleepFrameForDecision } from '../system/BrainstemArousalSleepScheduler.ts';
 import type { LearningFitnessJournalSink } from '../learning/LearningFitnessJournal.ts';
 import type { LearningLifecycleJournalSink } from '../learning/LearningLifecycleJournal.ts';
 import { sha256Stable } from './StableSerialization.ts';
@@ -10299,7 +10300,7 @@ export class OrganismCore {
             }
             if (this.config.enableB2505CompositionalReplay && this.developmentalNeural.b2505CompositionalReplayComposer.diagnostics().cycles > 0) {
                 this.developmentalNeural.b2505CompositionalReplayComposer.afterOutcome({ tick: state.tick, action: trace.selected.action, reward01: reward01, nextState01: outcomeNextState, verified01: (Boolean(outcome.worldTransition) || Boolean(outcome.evidenceSource)) ? 1 : 0, predictionError01: surprise });
-                const brainstemSleepFrame = this.persisted.system.brainstemArousalSleep?.lastFrame;
+                const brainstemSleepFrame = brainstemSleepFrameForDecision(this.persisted.system.brainstemArousalSleep, trace.tick);
                 const sleepStage = brainstemSleepFrame?.sleepStage ?? 'wake';
                 const sleepStageActive = sleepStage === 'nrem' || sleepStage === 'rem';
                 const consolidation = this.config.enableB2507ConsolidationScheduler
