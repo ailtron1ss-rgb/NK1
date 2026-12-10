@@ -117,9 +117,13 @@ export class B2507ConsolidationScheduler {
       reason = 'moderate-surprise';
     }
 
-    const replayScale = clamp(input.memoryReplayScale01 ?? 1);
-    const consolidationQuota = clamp(input.consolidationQuota01 ?? 1);
-    const stageBudgetCeiling = Math.ceil(Math.min(replayScale, consolidationQuota) * 8);
+    const normalizeQuota = (value: number | undefined): number => {
+      if (value === undefined) return 1; // Legacy callers retain the historical uncapped budget.
+      return Number.isFinite(value) ? clamp(value) : 0;
+    };
+    const replayScale = normalizeQuota(input.memoryReplayScale01);
+    const consolidationQuota = normalizeQuota(input.consolidationQuota01);
+    const stageBudgetCeiling = Math.floor(Math.min(replayScale, consolidationQuota) * 8);
     const allowedBudgets = [0, 1, 2, 4, 8] as const;
     const plannedBudget = budget;
     budget = allowedBudgets

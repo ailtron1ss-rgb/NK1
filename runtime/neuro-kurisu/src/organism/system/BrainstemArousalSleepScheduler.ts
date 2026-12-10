@@ -189,15 +189,16 @@ export class BrainstemArousalSleepScheduler {
         sleepStageTransitions += 1;
       } else {
         sleepStage = this.state.sleepStage;
-        sleepStageTicks = this.state.sleepStageTicks + 1;
         const stageDuration = sleepStage === 'nrem'
           ? BRAINSTEM_NREM_STAGE_TICKS
           : BRAINSTEM_REM_STAGE_TICKS;
-        if (sleepStageTicks >= stageDuration) {
+        if (this.state.sleepStageTicks >= stageDuration) {
           if (sleepStage === 'rem') completedSleepCycles += 1;
           sleepStage = sleepStage === 'nrem' ? 'rem' : 'nrem';
-          sleepStageTicks = 0;
+          sleepStageTicks = 1;
           sleepStageTransitions += 1;
+        } else {
+          sleepStageTicks = this.state.sleepStageTicks + 1;
         }
       }
     } else if (this.state.sleepStage !== 'wake') {

@@ -48,19 +48,26 @@ assert.equal(legacyBrainstem.diagnostics().sleepStageTicks, BRAINSTEM_NREM_STAGE
 for (let tick = 12; tick <= BRAINSTEM_NREM_STAGE_TICKS; tick++) {
   frame = brainstem.tick({ tick, ...sleepInput });
 }
-assert.equal(frame.sleepStage, 'rem', 'NREM must advance into REM after the configured NREM ticks');
+assert.equal(frame.sleepStage, 'nrem', 'NREM must remain active for the full configured duration');
+assert.equal(frame.sleepStageProgress01, 1, 'the final NREM tick must report complete phase progress');
+frame = brainstem.tick({ tick: BRAINSTEM_NREM_STAGE_TICKS + 1, ...sleepInput });
+assert.equal(frame.sleepStage, 'rem', 'NREM must advance to REM on the tick after its full duration');
 assert.ok(frame.memoryReplayScale01 < 0.5, 'REM must reduce hippocampal replay budget');
 assert.ok(frame.consolidationQuota01 > frame.memoryReplayScale01, 'REM should retain a bounded consolidation quota');
 assert.equal(brainstem.diagnostics().sleepStageTransitions, 2, 'sleep entry and NREM-to-REM must be counted');
 
-for (let tick = BRAINSTEM_NREM_STAGE_TICKS + 1; tick <= BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS; tick++) {
+for (let tick = BRAINSTEM_NREM_STAGE_TICKS + 2; tick <= BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS + 1; tick++) {
   frame = brainstem.tick({ tick, ...sleepInput });
 }
-assert.equal(frame.sleepStage, 'nrem', 'REM must return to NREM for the next simulated cycle');
+assert.equal(frame.sleepStage, 'rem', 'REM must remain active for the full configured duration');
+assert.equal(frame.sleepStageProgress01, 1, 'the final REM tick must report complete phase progress');
+frame = brainstem.tick({ tick: BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS + 2, ...sleepInput });
+assert.equal(frame.sleepStage, 'nrem', 'REM must return to NREM only after its full duration');
 assert.equal(brainstem.diagnostics().completedSleepCycles, 1, 'completed cycles count REM-to-NREM transitions, not sleep ticks');
+assert.equal(brainstem.diagnostics().sleepStageTransitions, 3, 'all sleep-stage transitions must be counted');
 
 const awake = brainstem.tick({
-  tick: 31,
+  tick: BRAINSTEM_NREM_STAGE_TICKS + BRAINSTEM_REM_STAGE_TICKS + 3,
   sleepPressure01: 0.05,
   arousalDemand01: 0.99,
   energy01: 0.95,
@@ -121,11 +128,22 @@ const strictestQuotaPlan = b2507.plan({
   memoryReplayScale01: 0.9,
   consolidationQuota01: 0.1,
 });
-assert.equal(strictestQuotaPlan.budget, 1,
-  'replay must obey the stricter of replay scale and consolidation quota');
+assert.equal(strictestQuotaPlan.budget, 0,
+  'fractional replay capacity below one discrete replay step must not round up');
+assert.equal(strictestQuotaPlan.mode, 'awake');
+assert.equal(strictestQuotaPlan.reason, 'brainstem-quota-zero');
+const invalidQuotaPlan = b2507.plan({
+  tick: 5,
+  ...pressure,
+  resting01: 1,
+  sleepStage: 'nrem',
+  memoryReplayScale01: Number.NaN,
+  consolidationQuota01: 1,
+});
+assert.equal(invalidQuotaPlan.budget, 0, 'non-finite brainstem quotas must fail closed');
 
 const zeroQuota = b2507.plan({
-  tick: 4,
+  tick: 6,
   ...pressure,
   resting01: 1,
   sleepStage: 'nrem',
@@ -137,7 +155,7 @@ assert.equal(zeroQuota.mode, 'awake', 'zero replay budget must not report an act
 assert.equal(zeroQuota.reason, 'brainstem-quota-zero');
 
 const thermalGuard = b2507.plan({
-  tick: 5,
+  tick: 7,
   ...pressure,
   thermal01: 0.9,
   resting01: 1,
@@ -148,7 +166,7 @@ const thermalGuard = b2507.plan({
 assert.equal(thermalGuard.budget, 0, 'thermal protection must override sleep replay');
 
 const energyGuard = b2507.plan({
-  tick: 6,
+  tick: 8,
   ...pressure,
   energy01: 0.15,
   resting01: 1,

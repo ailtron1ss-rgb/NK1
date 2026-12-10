@@ -10307,7 +10307,7 @@ export class OrganismCore {
                 const sleepStageActive = sleepStage === 'nrem' || sleepStage === 'rem';
                 const consolidation = this.config.enableB2507ConsolidationScheduler
                     ? this.developmentalNeural.b2507ConsolidationScheduler.plan({
-                        tick: state.tick,
+                        tick: trace.tick,
                         uncertainty01: state.needs.uncertainty,
                         predictionError01: state.predictionError,
                         novelty01: state.needs.novelty,
