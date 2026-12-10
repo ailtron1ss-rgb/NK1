@@ -32,6 +32,6 @@ try {
   const after=restored.core.developmentalSelfSnapshot();
   assert.ok(after.p84.count>=first.count,'developmental continuity should survive restart');
   assert.ok(after.future.length>=1,'future-self developmental forecasts should survive restart');
-  restored.stop();
+  await restored.stop();
   console.log(`BIG_PASS_96_INTEGRATION=PASS consequences=${after.p84.count} futureForecasts=${after.future.length} developmentalTransfer=${after.unifiedLearning.developmentalTransfer01.toFixed(4)}`);
 } finally { await rm(dir,{recursive:true,force:true}); }

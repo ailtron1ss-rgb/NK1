@@ -1,4 +1,5 @@
 import { actionCost } from './ActionCostPolicy.ts';
+import { brainstemSleepFrameForDecision } from '../system/BrainstemArousalSleepScheduler.ts';
 import type { LearningFitnessJournalSink } from '../learning/LearningFitnessJournal.ts';
 import type { LearningLifecycleJournalSink } from '../learning/LearningLifecycleJournal.ts';
 import { sha256Stable } from './StableSerialization.ts';
@@ -10299,7 +10300,29 @@ export class OrganismCore {
             }
             if (this.config.enableB2505CompositionalReplay && this.developmentalNeural.b2505CompositionalReplayComposer.diagnostics().cycles > 0) {
                 this.developmentalNeural.b2505CompositionalReplayComposer.afterOutcome({ tick: state.tick, action: trace.selected.action, reward01: reward01, nextState01: outcomeNextState, verified01: (Boolean(outcome.worldTransition) || Boolean(outcome.evidenceSource)) ? 1 : 0, predictionError01: surprise });
-                const consolidation = this.config.enableB2507ConsolidationScheduler ? this.developmentalNeural.b2507ConsolidationScheduler.plan({ tick: state.tick, uncertainty01: state.needs.uncertainty, predictionError01: state.predictionError, novelty01: state.needs.novelty, energy01: state.needs.energy, cognitiveLoad01: state.needs.cognitiveLoad, thermal01: .2, resting01: trace.selected.action === 'rest' ? 1 : 0 }) : null;
+                const persistedBrainstemState = this.persisted.system.brainstemArousalSleep;
+                const brainstemSleepFrame = brainstemSleepFrameForDecision(persistedBrainstemState, trace.tick);
+                const brainstemFrameUnavailable = Boolean(persistedBrainstemState) && !brainstemSleepFrame;
+                const sleepStage = brainstemSleepFrame?.sleepStage ?? 'wake';
+                const sleepStageActive = sleepStage === 'nrem' || sleepStage === 'rem';
+                const consolidation = this.config.enableB2507ConsolidationScheduler
+                    ? this.developmentalNeural.b2507ConsolidationScheduler.plan({
+                        tick: trace.tick,
+                        uncertainty01: state.needs.uncertainty,
+                        predictionError01: state.predictionError,
+                        novelty01: state.needs.novelty,
+                        energy01: state.needs.energy,
+                        cognitiveLoad01: state.needs.cognitiveLoad,
+                        thermal01: this.persisted.facets.embodiment.body.thermalStrain01 ?? 0.2,
+                        resting01: trace.selected.action === 'rest' || sleepStageActive ? 1 : 0,
+                        sleepStage,
+                        // If a canonical Brainstem state exists but its frame belongs to
+                        // another tick, fail closed. Delayed feedback must not borrow a newer
+                        // sleep phase or silently regain the unconstrained legacy replay quota.
+                        memoryReplayScale01: brainstemSleepFrame?.memoryReplayScale01 ?? (brainstemFrameUnavailable ? 0 : undefined),
+                        consolidationQuota01: brainstemSleepFrame?.consolidationQuota01 ?? (brainstemFrameUnavailable ? 0 : undefined),
+                    })
+                    : null;
                 if (consolidation && consolidation.budget > 0)
                     this.developmentalNeural.b2505CompositionalReplayComposer.consolidate(consolidation.budget);
                 this.persisted.system.b2505CompositionalReplayComposer = this.developmentalNeural.b2505CompositionalReplayComposer.snapshot();
