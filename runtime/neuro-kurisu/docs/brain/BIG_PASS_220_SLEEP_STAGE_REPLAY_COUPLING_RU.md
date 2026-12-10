@@ -30,4 +30,4 @@
 
 ## Typecheck toolchain hardening
 
-Runtime now declares TypeScript 5.9.3 as a pinned development dependency and commits its exact lock entry. Runtime-only CI jobs therefore use semantic `tsc -p tsconfig.clean.json --noEmit` through the existing `typecheck-runtime.mjs` selection order instead of silently falling back to Node syntax stripping. TypeScript version and package integrity are pinned in `package-lock.json`.
+Runtime-only CI jobs now obtain TypeScript 5.9.3 through an exact `npm exec` pin when no project compiler is installed. CI treats compiler download failure as a hard failure; local offline runs retain the explicitly labelled Node syntax-only fallback. No new runtime package or lockfile dependency is introduced.
