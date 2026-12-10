@@ -38,7 +38,7 @@ assert.equal(exactDecisionFrame?.tick, 11, 'same-tick feedback must receive its 
 assert.equal(brainstemSleepFrameForDecision(brainstem.snapshot(), 10), undefined,
   'delayed feedback must not reuse the newer sleep phase');
 const legacyBrainstem = new BrainstemArousalSleepScheduler();
-legacyBrainstem.restore({ mode: 'sleep', ticks: -4, sleepStageTicks: 999 } as any);
+legacyBrainstem.restore({ mode: 'sleep', ticks: -4, sleepStageTicks: 999 });
 assert.equal(legacyBrainstem.diagnostics().sleepStage, 'nrem',
   'legacy sleep snapshots without a stage must restore to NREM');
 assert.equal(legacyBrainstem.diagnostics().ticks, 0, 'invalid counters must restore to safe defaults');
