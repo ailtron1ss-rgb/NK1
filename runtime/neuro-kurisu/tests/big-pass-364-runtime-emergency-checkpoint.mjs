@@ -17,12 +17,12 @@ try {
   assert.ok(m1.emergencyCheckpoint.count>=1,`expected emergency checkpoint ${JSON.stringify(m1)}`);
   const before=rt.core.snapshot().state.tick;
   assert.ok((await stat(sf)).size>0);
-  rt.stop();
+  await rt.stop();
   const resumed=new OrganismRuntime({stateFile:sf,worldStateFile:wf,enableLanguage:false,autoRun:false,intervalMs:999999,checkpointMinIntervalMs:60000,checkpointMaxDirtyCycles:32,performanceProfile:'mobile'});
   await resumed.init();
   assert.equal(resumed.core.snapshot().state.tick,before);
   await resumed.embodiment.sample();
   assert.ok(resumed.embodimentStatus().telemetry.battery01>=0);
-  resumed.stop();
+  await resumed.stop();
   console.log(JSON.stringify({pass:true,status:'B364_RUNTIME_EMERGENCY_CHECKPOINT_PASS',checkpoint:m1.emergencyCheckpoint,restoredTick:resumed.core.snapshot().state.tick,stateBytes:(await stat(sf)).size},null,2));
 } finally { await rm(root,{recursive:true,force:true}); }

@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { OrganismRuntime } from '../src/organism/core/OrganismRuntime.ts';
 import { MemoryStateStore } from '../src/organism/persistence/MemoryStateStore.ts';
 import { BoundedOperationalJournal } from '../src/organism/persistence/BoundedOperationalJournal.ts';
+const root=await mkdtemp(path.join(tmpdir(),'nk-b301-mobile-state-economy-'));
+const stateFile=path.join(root,'b301-economy.json');
+const worldStateFile=path.join(root,'b301-world.json');
 const store=new MemoryStateStore();
-const runtime=new OrganismRuntime({stateFile:'b301-economy.json',worldStateFile:'b301-world.json',enableLanguage:false,performanceProfile:'mobile',stateStore:store,worldStateStore:store,journal:new BoundedOperationalJournal(),checkpointMaxDirtyCycles:256,checkpointMinIntervalMs:600000});
+let runtime;
+let restarted;
+let result;
+try {
+runtime=new OrganismRuntime({stateFile,worldStateFile,enableLanguage:false,performanceProfile:'mobile',stateStore:store,worldStateStore:store,journal:new BoundedOperationalJournal(),checkpointMaxDirtyCycles:256,checkpointMinIntervalMs:600000});
 await runtime.init();
 for(let i=0;i<24;i++) await runtime.step(i%4===0?'Investigate an uncertain claim and verify the consequences.':undefined);
 await runtime.core.flush();
@@ -22,15 +32,23 @@ assert.ok((persisted.traces?.length??0)<=16,'trace compaction limit failed');
 assert.ok((persisted.facets.memory.eventLog?.length??0)<=96,'event compaction limit failed');
 const restoredNucleus=await import('../src/organism/system/B296NeuralPersonalityAgencyNucleus.ts').then(({B296NeuralPersonalityAgencyNucleus})=>{const n=new B296NeuralPersonalityAgencyNucleus();n.restore(persisted.system.neuralPersonalityAgencyNucleusB296);return n});
 assert.ok(restoredNucleus.diagnostics().learningUpdates>=b296.learningUpdates,'B296 restore failed');
-const restarted=new OrganismRuntime({stateFile:'b301-economy.json',worldStateFile:'b301-world.json',enableLanguage:false,performanceProfile:'mobile',stateStore:store,worldStateStore:store,journal:new BoundedOperationalJournal(),checkpointMaxDirtyCycles:256,checkpointMinIntervalMs:600000});
+restarted=new OrganismRuntime({stateFile,worldStateFile,enableLanguage:false,performanceProfile:'mobile',stateStore:store,worldStateStore:store,journal:new BoundedOperationalJournal(),checkpointMaxDirtyCycles:256,checkpointMinIntervalMs:600000});
 await restarted.init();
 const restartedPersisted=await store.load();
 assert.equal(restartedPersisted.state.tick,persisted.state.tick,'full organism restart tick mismatch');
 assert.equal(restartedPersisted.system.causalPersonalityDevelopmentB299.learningUpdates,24,'B299 was not durable across full restart');
 assert.equal(restartedPersisted.system.neuralPersonalityAgencyNucleusB296.learningUpdates,b296.learningUpdates,'B296 was not durable across full restart');
 assert.ok(restartedPersisted.system.mobileStateEconomyB301,'B301 economy state missing after full restart');
-restarted.stop();
+await restarted.stop();
+restarted=undefined;
 await runtime.stop();
-console.log(JSON.stringify({pass:true,tick:snap.state.tick,economy:econ,b296:{cycles:b296.cycles,learningUpdates:b296.learningUpdates,learningEligibleCycles:b296.learningEligibleCycles,synapticUpdates:b296.synapticUpdates},b299LearningUpdates:b299.learningUpdates,payloadBytes:econ.lastBytesAfter,traces:persisted.traces.length,eventLog:persisted.facets.memory.eventLog.length,restoreB296LearningUpdates:restoredNucleus.diagnostics().learningUpdates,fullRestart:true}));
-// Standalone runtime smoke completed all durability assertions; terminate the harness explicitly.
+runtime=undefined;
+result={pass:true,tick:snap.state.tick,economy:econ,b296:{cycles:b296.cycles,learningUpdates:b296.learningUpdates,learningEligibleCycles:b296.learningEligibleCycles,synapticUpdates:b296.synapticUpdates},b299LearningUpdates:b299.learningUpdates,payloadBytes:econ.lastBytesAfter,traces:persisted.traces.length,eventLog:persisted.facets.memory.eventLog.length,restoreB296LearningUpdates:restoredNucleus.diagnostics().learningUpdates,fullRestart:true};
+} finally {
+  if (restarted) await restarted.stop().catch(() => {});
+  if (runtime) await runtime.stop().catch(() => {});
+  await rm(root,{recursive:true,force:true});
+}
+console.log(JSON.stringify(result));
+// Stop any process-level handles left by this isolated durability fixture after cleanup.
 process.exit(0);

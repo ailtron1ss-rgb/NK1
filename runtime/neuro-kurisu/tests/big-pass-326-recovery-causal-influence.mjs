@@ -9,7 +9,7 @@ const opts={stateFile:base+'.json',worldStateFile:base+'.world.json',autoRun:fal
 const input={embodiment:{bodyEnergy01:.82,cognitiveCapacity01:.80,thermalStrain01:.22,sensoryFreshness01:.82,battery01:.80,cpuLoad01:.28,ramPressure01:.25,awake:true},novelty:.45,surprise:.16,text:'Same post-recovery decision context.'};
 const first=new OrganismRuntime(opts); await first.init(); await first.flush();
 const before=first.core.recoveryPolicyDiagnostics();
-first.stop();
+await first.stop();
 const second=new OrganismRuntime(opts); await second.init();
 const recovered=second.core.recoveryPolicyDiagnostics();
 assert(recovered.recovery.continuityShock01>0.5);
@@ -28,6 +28,6 @@ assert(healed.biases.verify < recovered.biases.verify);
 const selectedBefore=recoveredCycle.decision.selected?.action ?? 'wait';
 const selectedAfter=((await second.core.observeOperational({...input,text:undefined,surprise:.05,novelty:.30})).decision.selected?.action ?? 'wait');
 assert.equal(typeof selectedBefore,'string'); assert.equal(typeof selectedAfter,'string');
-second.stop();
+await second.stop();
 for(const suffix of ['.json','.world.json','.continuity.jsonl','.operational.jsonl','.json.bak','.world.json.bak','.world.json.tmp']) await rm(base+suffix,{force:true});
 console.log(JSON.stringify({pass:true,before,recovered,healed,selectedBefore,selectedAfter},null,2));
