@@ -62,7 +62,7 @@ test('stop reports partial durability when ContinuityLedger flush rejects', asyn
     ledgerClose: async () => {},
   });
   try {
-    await runtime.stop();
+    await assert.rejects(runtime.stop(), /injected-continuity-flush-failure/);
     const stop = entries.find(entry => entry.event === 'runtime.stop.partial');
     assert.ok(stop, 'shutdown must not claim durability after a failed journal flush');
     assert.equal(stop.level, 'warn');
@@ -82,7 +82,7 @@ test('stop reports partial durability when ledger compaction cannot sync its dir
     ledgerClose: async () => {},
   });
   try {
-    await runtime.stop();
+    await assert.rejects(runtime.stop(), /continuity-ledger-durability-unconfirmed/);
     const stop = entries.find(entry => entry.event === 'runtime.stop.partial');
     assert.ok(stop, 'a directory durability warning must not be reported as a complete checkpoint');
     assert.equal(stop.data.durability.continuityLedger, 'failed');
@@ -162,4 +162,3 @@ test('stop closes and drains ContinuityLedger when canonical Core flush fails', 
   }
 });
 
-console.log('INTEGRATED_RUNTIME_SHUTDOWN_DURABILITY=PASS');
