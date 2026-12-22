@@ -17,6 +17,7 @@ on:
       - 'runtime/neuro-kurisu/tests/metacognitive-episode-*.mjs'
       - 'runtime/neuro-kurisu/tests/integrated-runtime-shutdown-durability.mjs'
       - 'runtime/neuro-kurisu/package.json'
+      - 'runtime/neuro-kurisu/scripts/typecheck-runtime.mjs'
       - '.github/workflows/nk1-cognitive-core-consolidation.yml'
 permissions:
   contents: read
